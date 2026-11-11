@@ -1,0 +1,5 @@
+name: astrbot_plugin_dot
+desc: 拟人化 LLM 聊天机器人：用人的方式说话，用人的方式在场
+version: v0.1.0
+author: HuajiMC
+repo: https://github.com/HuajiMX/dot

@@ -1,0 +1,204 @@
+{
+  "pg_dsn": {
+    "type": "string",
+    "description": "PostgreSQL 连接串，如 postgresql://user:pass@localhost:5432/dot",
+    "default": "",
+    "hints": ["必填"]
+  },
+  "redis_url": {
+    "type": "string",
+    "description": "Redis 连接串，如 redis://localhost:6379/0",
+    "default": "",
+    "hints": ["必填"]
+  },
+  "provider_small": {
+    "type": "string",
+    "description": "闲聊轮次使用的 provider ID（AstrBot 中配置）",
+    "default": "",
+    "hints": ["必填"]
+  },
+  "provider_mid": {
+    "type": "string",
+    "description": "正常对话轮次使用的 provider ID",
+    "default": "",
+    "hints": ["必填"]
+  },
+  "provider_high": {
+    "type": "string",
+    "description": "情感冲突、关系节点轮次使用的 provider ID",
+    "default": "",
+    "hints": ["必填"]
+  },
+  "embedding_provider": {
+    "type": "string",
+    "description": "向量嵌入 provider ID",
+    "default": "",
+    "hints": ["必填"]
+  },
+  "embedding_dim": {
+    "type": "int",
+    "description": "嵌入向量维度，须与库列定义一致",
+    "default": 1024
+  },
+  "persona_version": {
+    "type": "int",
+    "description": "当前人格版本号",
+    "default": 1
+  },
+  "prompt_budget_tokens": {
+    "type": "int",
+    "description": "prompt 七段总预算（token），裁剪目标为 6000",
+    "default": 8000
+  },
+  "crisis_fast_model": {
+    "type": "string",
+    "description": "危机分类快通道模型 provider ID",
+    "default": ""
+  },
+  "rate_limit_per_min": {
+    "type": "int",
+    "description": "发送频率上限（条/分钟）",
+    "default": 20
+  },
+  "proactive_per_week": {
+    "type": "int",
+    "description": "主动消息频率上限（条/周）",
+    "default": 2
+  },
+  "daily_content_enabled": {
+    "type": "bool",
+    "description": "是否启用生活内容管线",
+    "default": true
+  },
+  "verify_delivery_by_reply": {
+    "type": "bool",
+    "description": "是否以对方下一条消息确认送达",
+    "default": false
+  },
+  "stale_sending_minutes": {
+    "type": "int",
+    "description": "卡在 sending 状态超过该分钟数的计划视为崩溃残留",
+    "default": 5
+  },
+  "gen_concurrency": {
+    "type": "int",
+    "description": "生成并发上限（信号量）",
+    "default": 8
+  },
+  "worker_queue_max": {
+    "type": "int",
+    "description": "后台任务队列上限，满则丢弃",
+    "default": 1000
+  },
+  "trace_sample_rate": {
+    "type": "float",
+    "description": "正常轮次 trace 采样率（0~1）",
+    "default": 0.1
+  },
+  "gate": {
+    "type": "object",
+    "description": "门控参数",
+    "default": {},
+    "items": {
+      "dive_observe_msgs": {
+        "type": "int",
+        "description": "潜水观察期消息数（私聊只收紧风格，不静默）",
+        "default": 30
+      },
+      "dive_silent": {
+        "type": "bool",
+        "description": "观察期内是否静默（私聊恒为 false，群聊阶段启用）",
+        "default": false
+      },
+      "short_reply_len": {
+        "type": "int",
+        "description": "判定短回复的字数阈值",
+        "default": 8
+      },
+      "cooling_after_rounds": {
+        "type": "int",
+        "description": "判定变淡所需的连续短回复轮数",
+        "default": 2
+      }
+    }
+  },
+  "delay": {
+    "type": "object",
+    "description": "延迟参数",
+    "default": {},
+    "items": {
+      "read_ms_per_char": {
+        "type": "int",
+        "description": "读对方消息每字毫秒数",
+        "default": 80
+      },
+      "type_ms_per_char": {
+        "type": "int",
+        "description": "打字每字毫秒数",
+        "default": 60
+      },
+      "wander_mean_ms": {
+        "type": "int",
+        "description": "走神项均值（毫秒）",
+        "default": 5000
+      },
+      "wander_cap_ms": {
+        "type": "int",
+        "description": "走神项上限（毫秒）",
+        "default": 180000
+      },
+      "fuse_ms": {
+        "type": "int",
+        "description": "总耗时下限（保险丝，毫秒）",
+        "default": 1500
+      },
+      "ask_skip_wander": {
+        "type": "bool",
+        "description": "被直接提问时是否砍掉走神项",
+        "default": true
+      }
+    }
+  },
+  "score": {
+    "type": "object",
+    "description": "记忆打分参数",
+    "default": {},
+    "items": {
+      "w_sim": { "type": "float", "default": 0.40 },
+      "w_recency": { "type": "float", "default": 0.30 },
+      "w_salience": { "type": "float", "default": 0.15 },
+      "w_related": { "type": "float", "default": 0.15 },
+      "recency_half_life_h": {
+        "type": "float",
+        "description": "时间因子半衰期（小时）",
+        "default": 168.0
+      }
+    }
+  },
+  "split": {
+    "type": "object",
+    "description": "分段参数",
+    "default": {},
+    "items": {
+      "first_min": { "type": "int", "default": 8 },
+      "first_max": { "type": "int", "default": 15 },
+      "max_segments": { "type": "int", "default": 3 },
+      "gap_min_ms": { "type": "int", "default": 1000 },
+      "gap_max_ms": { "type": "int", "default": 2000 }
+    }
+  },
+  "state": {
+    "type": "object",
+    "description": "状态参数",
+    "default": {},
+    "items": {
+      "energy_decay_per_hour": { "type": "float", "default": 0.08 },
+      "silence_decay_per_hour": { "type": "float", "default": 0.05 },
+      "active_hours": {
+        "type": "string",
+        "description": "活跃时段起止小时，逗号分隔，如 8,24",
+        "default": "8,24"
+      }
+    }
+  }
+}

@@ -1,0 +1,45 @@
+[project]
+name = "astrbot_plugin_dot"
+version = "0.1.0"
+description = "拟人化 LLM 聊天机器人（DOT）：节奏、记忆、生活、分寸"
+requires-python = ">=3.10"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+python_files = ["test_*.py"]
+addopts = "-q"
+
+[tool.mypy]
+python_version = "3.10"
+# 只对 contracts/ 与 domain/ 开 strict（架构文档 12 章）
+strict = false
+warn_unused_ignores = true
+check_untyped_defs = true
+
+[[tool.mypy.overrides]]
+module = "dot.contracts.*"
+strict = true
+
+[[tool.mypy.overrides]]
+module = "dot.domain.*"
+strict = true
+
+[[tool.mypy.overrides]]
+module = "astrbot.*"
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["asyncpg.*", "redis.*", "pgvector.*"]
+ignore_missing_imports = true
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W", "UP", "B"]
+ignore = ["E501"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["dot"]
