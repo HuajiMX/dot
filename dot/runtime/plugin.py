@@ -14,7 +14,7 @@ from astrbot.api.star import Context, Star
 
 from dot.contracts.enums import Action
 from dot.contracts.errors import BotError, Fatal
-from dot.contracts.types import InboundMsg, Turn
+from dot.contracts.types import InboundMsg, NewEvent, Turn
 from dot.domain import affect as affect_domain
 from dot.domain import delay as delay_domain
 from dot.domain import gate
@@ -36,15 +36,21 @@ def to_inbound(event: AstrMessageEvent) -> InboundMsg:
             if ts else datetime.now(timezone.utc))
     text = str(getattr(event, "message_str", "") or "")
     is_voice = _has_voice(getattr(msg_obj, "message", None))
-    return InboundMsg(agent_id=agent_id, aud_id=aud_id, message_id=mid,
+    # 幂等键就是 message_id：缺失时必须造一个，否则所有消息共用一个空键，
+    # 第二条起会被判成重复投递永久丢掉
+    idem = mid or f"{aud_id}:{int(when.timestamp() * 1000)}"
+    return InboundMsg(agent_id=agent_id, aud_id=aud_id, message_id=idem,
                       sender_id=sender, ts=when, text=text, is_voice=is_voice)
 
 
 def _has_voice(chain: object) -> bool:
-    for comp in (chain or []):  # type: ignore[union-attr]
-        if type(comp).__name__.lower() in ("record", "voice"):
-            return True
-    return False
+    """语音消息判定：兼容 MessageChain 与裸 list 两种形态。"""
+    items = getattr(chain, "chain", chain)
+    try:
+        return any(type(comp).__name__.lower() in ("record", "voice")
+                   for comp in (items or []))
+    except TypeError:  # 不可迭代就按「不是语音」处理
+        return False
 
 
 class DotPlugin(Star):
@@ -147,7 +153,6 @@ class DotPlugin(Star):
                                            d.cfg.delay, d.rng, now)
             await self.c.sender.schedule(turn, decision)
         else:
-            from dot.contracts.types import NewEvent
             await d.evt.append(NewEvent.silence(turn, decision.reason,
                                                 decision.action))
 

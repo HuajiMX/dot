@@ -11,7 +11,11 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-if TYPE_CHECKING:  # 只做类型用，避免循环 import
+from dot.contracts.types import MemoryQuery
+from dot.domain import scoring
+from dot.pipeline.memory_ops import MemoryOps
+
+if TYPE_CHECKING:  # 只做类型用，避免运行时依赖 AstrBot
     from astrbot.api.event import AstrMessageEvent
 
     from dot.runtime.bootstrap import Components
@@ -25,84 +29,81 @@ FORGET_CONFIRM = (
 FORGET_DONE = "删干净了：事件 {evt} 条、记忆 {memory} 条、说法 {said} 条、计划 {plans} 条。"
 
 
-async def _reply(event: AstrMessageEvent, text: str) -> None:
-    """回复指令结果。优先 event.send，退回 context.send_message。"""
+def _aud_of(event: AstrMessageEvent) -> str:
+    return str(getattr(event, "unified_msg_origin", "") or "")
+
+
+async def _reply(event: AstrMessageEvent, c: Components, text: str) -> None:
+    """回复指令结果：先试平台原生 send，退不回来就走自己的发送通道。"""
     sender = getattr(event, "send", None)
-    if sender is not None:
+    if callable(sender):
         try:
             await sender(text)
             return
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001 - 平台接口各版本不一，退到通道
             log.warning("指令回复失败（event.send）：%s", exc)
-    plain = getattr(event, "plain_result", None)
-    if plain is not None:
-        try:
-            await event.send(plain(text))
-            return
-        except Exception as exc:  # noqa: BLE001
-            log.warning("指令回复失败（plain_result）：%s", exc)
-
-
-def _aud_of(event: AstrMessageEvent) -> str:
-    return str(getattr(event, "unified_msg_origin", "") or "")
+    await c.deps.channel.push(_aud_of(event), text)
 
 
 async def memory(event: AstrMessageEvent, c: Components) -> None:
     aud = _aud_of(event)
     d = c.deps
-    from dot.contracts.types import MemoryQuery
     try:
         raw = await d.mem.search(MemoryQuery(
             agent_id=c.agent_id, aud_id=aud, text="最近说过的事",
             now=d.clock.now(), limit=30))
-    except Exception as exc:  # noqa: BLE001
-        await _reply(event, f"记忆查询失败：{exc}")
+    except Exception as exc:  # noqa: BLE001 - 指令失败不能把插件带崩
+        await _reply(event, c, f"记忆查询失败：{exc}")
         return
-    from dot.domain import scoring
+
     hits = scoring.to_hits(raw, d.clock.now(), d.cfg.score,
                            d.cfg.tier_cut_default)[:10]
     if not hits:
-        await _reply(event, "这边还没记下什么。")
+        await _reply(event, c, "这边还没记下什么。")
         return
     lines = [f"· {h.content}" for h in hits]
-    await _reply(event, "最近记着的：\n" + "\n".join(lines))
+    await _reply(event, c, "最近记着的：\n" + "\n".join(lines))
 
 
 async def forget(event: AstrMessageEvent, c: Components,
                  arg: str = "") -> None:
     aud = _aud_of(event)
     if arg.strip().lower() != "confirm":
-        await _reply(event, FORGET_CONFIRM)
+        await _reply(event, c, FORGET_CONFIRM)
         return
-    from dot.pipeline.memory_ops import MemoryOps
-    ops = MemoryOps(c.deps)
     try:
-        rep = await ops.delete_cascade(c.agent_id, aud)
+        rep = await MemoryOps(c.deps).delete_cascade(c.agent_id, aud)
     except Exception as exc:  # noqa: BLE001
-        await _reply(event, f"删除失败：{exc}")
+        await _reply(event, c, f"删除失败：{exc}")
         return
-    await _reply(event, FORGET_DONE.format(
+    await _reply(event, c, FORGET_DONE.format(
         evt=rep.evt, memory=rep.memory, said=rep.said_log, plans=rep.plans))
 
 
 async def status(event: AstrMessageEvent, c: Components) -> None:
     d = c.deps
     parts = [f"agent={c.agent_id}"]
-    try:
-        counts = await d.plan.counts_by_status()  # type: ignore[attr-defined]
-        parts.append("计划：" + "、".join(f"{k}={v}" for k, v in counts.items()))
-    except Exception as exc:  # noqa: BLE001
-        parts.append(f"计划统计失败：{exc}")
-    jobs = getattr(d.jobs, "size", None)
-    if callable(jobs):
-        parts.append(f"后台队列：{jobs()}")
+
+    counts_of = getattr(d.plan, "counts_by_status", None)
+    if callable(counts_of):
+        try:
+            counts = await counts_of()
+            parts.append("计划：" + "、".join(
+                f"{k}={v}" for k, v in counts.items()))
+        except Exception as exc:  # noqa: BLE001
+            parts.append(f"计划统计失败：{exc}")
+
+    size = getattr(d.jobs, "size", None)
+    if callable(size):
+        parts.append(f"后台队列：{size()}")
+
     snap = getattr(d.metrics, "snapshot", None)
     if callable(snap):
-        data = snap()
-        counters = data.get("counters", {})
+        counters = snap().get("counters", {})
         top = list(counters.items())[:8]
         parts.append("计数：" + ("、".join(f"{k}={v}" for k, v in top) or "空"))
         ratio = getattr(d.metrics, "sec_reply_ratio", None)
         if callable(ratio):
             parts.append(f"秒回率：{ratio():.1%}")
-    await _reply(event, "\n".join(parts))
+
+    await _reply(event, c, "\n".join(parts))
