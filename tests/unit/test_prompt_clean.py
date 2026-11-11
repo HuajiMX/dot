@@ -1,0 +1,182 @@
+"""prompt 七段组装与裁剪、clean 清洗与分段单测。"""
+import pytest
+
+from dot.contracts.enums import EmpathyMode, Tier
+from dot.contracts.types import Draft, Empathy, Expression, SplitConfig
+from dot.domain import clean as clean_mod
+from dot.domain import prompt as prompt_mod
+from tests.fixtures.builders import T0, affect, hit, prompt_input, state, style, turn
+
+
+class CharCounter:
+    """固定口径的 token 计数器：1 字 = 1 token，便于断言预算行为。"""
+
+    def count(self, text: str, model_id: str) -> int:
+        return len(text)
+
+
+COUNTER = CharCounter()
+
+
+class TestPromptStructure:
+    def test_seven_parts_in_order(self):
+        pack = prompt_mod.build(prompt_input(), 8000, COUNTER, now=T0)
+        assert [p.idx for p in pack.parts] == [1, 2, 3, 4, 5, 6, 7]
+        assert pack.parts[0].name == "平台与安全规则"
+        assert pack.parts[6].name == "本轮指令与示例"
+
+    def test_platform_never_mentions_mood(self):
+        pack = prompt_mod.build(prompt_input(), 8000, COUNTER, now=T0)
+        text = pack.parts[0].text
+        assert "不承认自己是 AI" in text
+        assert "心情" not in text
+
+    def test_memory_has_tier_words(self):
+        hits = (hit(1, "换工作了", tier=Tier.ASSERT),
+                hit(2, "好像提过猫", tier=Tier.VAGUE, score=0.5))
+        pack = prompt_mod.build(prompt_input(hits=hits), 8000, COUNTER, now=T0)
+        mem = pack.parts[4].text
+        assert "确信" in mem and "记不太清" in mem
+        assert "换工作了" in mem
+
+    def test_memory_ids_recorded(self):
+        hits = (hit(11, "a"), hit(22, "b"))
+        pack = prompt_mod.build(prompt_input(hits=hits), 8000, COUNTER, now=T0)
+        assert pack.memory_ids == (11, 22)
+
+    def test_packed_profile_in_last_part(self):
+        pack = prompt_mod.build(prompt_input(), 8000, COUNTER, now=T0)
+        assert "小林" in pack.parts[6].text
+
+
+class TestPromptTrim:
+    # 记忆 30 条 + 10 轮对话，总量约 1250 token（1 字 = 1 token）
+    HITS = tuple(hit(i, f"记忆{i}" * 4, score=1 - i * 0.01) for i in range(30))
+    RECENT = tuple(turn(f"第{i}条很长的消息内容占位" * 2) for i in range(10))
+    TIGHT = 500
+
+    def _inp(self):
+        return prompt_input(hits=self.HITS, recent=self.RECENT)
+
+    def test_memory_trimmed_first_to_min(self):
+        pack = prompt_mod.build(self._inp(), self.TIGHT, COUNTER, now=T0)
+        assert len(pack.memory_ids) == prompt_mod.MIN_MEMORIES
+        assert pack.dropped[0] == "memory"
+
+    def test_trim_order_follows_design(self):
+        # 记忆 → 状态 → 关系 → 示例 → 最早轮次，一条不许颠倒
+        pack = prompt_mod.build(self._inp(), self.TIGHT, COUNTER, now=T0)
+        seq = [d for d in ("memory", "state", "relation", "examples", "oldest_turns")
+               if d in pack.dropped]
+        order = [pack.dropped.index(d) for d in seq]
+        assert order == sorted(order)
+        assert "state" in pack.dropped
+        assert "oldest_turns" in pack.dropped
+
+    def test_never_trims_platform_or_persona(self):
+        pack = prompt_mod.build(self._inp(), self.TIGHT, COUNTER, now=T0)
+        by_idx = {p.idx: p for p in pack.parts}
+        assert by_idx[1].text != prompt_mod.EMPTY_TEXT
+        assert by_idx[2].text != prompt_mod.EMPTY_TEXT
+        assert "小林" in by_idx[2].text
+
+    def test_trims_oldest_turns_from_head(self):
+        pack = prompt_mod.build(self._inp(), self.TIGHT, COUNTER, now=T0)
+        recent_text = {p.idx: p.text for p in pack.parts}[6]
+        assert "第0条" not in recent_text
+        assert "第9条" in recent_text
+
+    def test_budget_impossible_raises(self):
+        with pytest.raises(ValueError):
+            prompt_mod.build(prompt_input(hits=()), 10, COUNTER, now=T0)
+
+    def test_no_trim_when_budget_is_loose(self):
+        pack = prompt_mod.build(prompt_input(), 20000, COUNTER, now=T0)
+        assert pack.dropped == ()
+        assert pack.total_tokens <= 20000
+
+
+class TestHints:
+    def test_behavior_no_mood_words(self):
+        st = state(peer_msg_count=3)
+        emp = Empathy(EmpathyMode.LISTEN, ("advice",), 60)
+        b = prompt_mod.behavior_from(emp, st)
+        assert b.max_words == 60
+        assert b.emoji_allowed is False
+        assert "短" in (b.pace_hint or "")
+
+    def test_instruction_carries_bans(self):
+        emp = Empathy(EmpathyMode.LISTEN, ("advice", "cheer_up"), 60)
+        ins = prompt_mod.instruction_from(
+            emp, affect(), turn(), Expression("", True, ()))
+        assert "advice" in ins.must_not
+        assert "接住情绪" in ins.goal
+
+
+class TestClean:
+    def test_removes_bold_and_list(self):
+        out = clean_mod.clean("- **重点一**\n- 重点二", style())
+        assert "**" not in out
+        assert "- " not in out
+
+    def test_removes_summary(self):
+        out = clean_mod.clean("今天挺累的\n总之早点睡吧", style())
+        assert "总之" not in out
+        assert "今天挺累的" in out
+
+    def test_omit_final_period(self):
+        out = clean_mod.clean("就是这样。", style(omit_final_period=True))
+        assert "。" not in out
+
+    def test_keeps_question_mark(self):
+        out = clean_mod.clean("你去吗？", style())
+        assert "？" in out
+
+    def test_truncate_to_max(self):
+        out = clean_mod.clean("啊" * 300, style(max_reply_chars=50))
+        assert len(out) <= 51
+
+    def test_clean_report_lists_rules(self):
+        text, rules = clean_mod.clean_report("**粗体**\n今天很累。\n总之算了。", style())
+        assert "bold" in rules and "summary" in rules and "period" in rules
+        assert text == "粗体\n今天很累"
+
+
+class TestPickBest:
+    def test_prefers_length_near_target(self):
+        drafts = [Draft("好" * 200, "m", 0.0, "stop"),
+                  Draft("好", "m", 0.0, "stop")]
+        best = clean_mod.pick_best(drafts, style(verbosity=0.5, max_reply_chars=100))
+        assert best.text == "好"
+
+    def test_penalizes_lists(self):
+        drafts = [Draft("- 一\n- 二", "m", 0.0, "stop"),
+                  Draft("一，二", "m", 0.0, "stop")]
+        best = clean_mod.pick_best(drafts, style())
+        assert best.text == "一，二"
+
+
+class TestSplit:
+    def test_first_segment_within_range(self):
+        text = "今天下午开会开到六点。回来路上买了点菜。晚上想早点睡。"
+        segs = clean_mod.split(text, style(), SplitConfig())
+        assert 8 <= len(segs[0]) <= 15
+
+    def test_max_segments(self):
+        text = "。".join([f"这是第{i}句话" for i in range(20)]) + "。"
+        segs = clean_mod.split(text, style(), SplitConfig(max_segments=3))
+        assert len(segs) == 3
+
+    def test_short_text_single_segment(self):
+        segs = clean_mod.split("嗯嗯", style(), SplitConfig())
+        assert len(segs) == 1
+
+    def test_empty_text(self):
+        assert clean_mod.split("   ", style(), SplitConfig()) == ()
+
+    def test_all_content_preserved(self):
+        text = "今天下雨了，没带伞。淋了一路。回来赶紧洗了个澡。"
+        segs = clean_mod.split(text, style(), SplitConfig())
+        joined = "".join(segs)
+        for ch in "今天下雨了没带伞淋一路回来赶紧洗个澡":
+            assert ch in joined
