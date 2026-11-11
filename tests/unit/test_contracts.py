@@ -1,4 +1,5 @@
 """contracts 契约层单测：构造规则与幂等键（W0 冻结的语义）。"""
+from dataclasses import FrozenInstanceError
 from datetime import datetime, timezone
 
 import pytest
@@ -127,7 +128,7 @@ class TestDefaults:
 class TestFrozenContracts:
     def test_frozen(self):
         e = NewEvent.recv(_msg())
-        with pytest.raises(Exception):
+        with pytest.raises(FrozenInstanceError):
             e.kind = EvtKind.SENT  # type: ignore[misc]
 
     def test_tier_ordering(self):

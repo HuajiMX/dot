@@ -7,10 +7,11 @@
 from __future__ import annotations
 
 import random
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import date, datetime
-from typing import Any, Awaitable, Callable, Mapping, Protocol, Sequence, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
 from .enums import EvtKind, PlanStatus
 from .types import (
@@ -19,7 +20,6 @@ from .types import (
     Commitment,
     Completion,
     EvtRow,
-    Expression,
     LifeItem,
     MemoryQuery,
     NewCommitment,
@@ -32,9 +32,9 @@ from .types import (
     ReconcileReport,
     SendOutcome,
     Settings,
+    StanceView,
     StateView,
     StoredPlan,
-    StanceView,
     TokenCounter,
     Turn,
 )
