@@ -170,7 +170,7 @@ def check() -> list[str]:
             for t in tops:
                 if t in DOMAIN_FORBIDDEN_MODULES:
                     errors.append(f"[D1] {rel}: import {t}")
-                if t.startswith("dot.") and t != "dot.contracts":
+                if t.startswith("dot.") and t not in ("dot.contracts", "dot.domain"):
                     errors.append(f"[D1] {rel}: import {t}（domain 只依赖 contracts）")
             # D2：禁用调用
             for call in banned_calls(tree):
