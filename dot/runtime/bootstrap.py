@@ -82,6 +82,8 @@ class Components:
 
     async def stop(self) -> None:
         await self.ticker.drain()
+        # 在途轮次先收尾，再关连接：否则关库之后还有协程在写
+        await self.sender.drain()
         drainer = getattr(self.workers, "drain", None)
         if drainer is not None:
             await drainer()

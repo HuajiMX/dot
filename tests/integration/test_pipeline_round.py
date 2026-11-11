@@ -341,3 +341,68 @@ class TestSenderTick:
         c = assemble(deps, "wx:me")
         await _round(c, deps, "今天被裁员了，好崩溃")
         assert b.llm.models.count(deps.cfg.provider_high) == 3
+
+
+class TestSenderFallback:
+    """唤醒索引可丢：丢了要能靠 PG 兜底，但 PG 扫描必须节流。"""
+
+    async def _scheduled(self, c, deps):
+        turn = await c.ingest.accept(fakes.inbound("在干嘛", "m1"))
+        assert turn is not None
+        profile = await deps.persona.load("wx:me")
+        decision = delay_domain.attach(
+            gate.decide(turn, await deps.state.get("wx:me", "wx:u1"),
+                        profile, deps.cfg.gate, deps.clock.now()),
+            turn, profile.style, deps.cfg.delay, deps.rng, deps.clock.now())
+        return turn, await c.sender.schedule(turn, decision)
+
+    async def test_lost_index_is_recovered_from_pg(self):
+        deps, b = fakes.build_fake_deps(reply=LONG_REPLY)
+        c = assemble(deps, "wx:me")
+        _, pid = await self._scheduled(c, deps)
+        b.cache.index.clear()  # 索引被清空（Redis 重启）
+        deps.clock.advance(seconds=30)
+
+        await c.sender.tick(deps.clock.now())
+        for _ in range(12):
+            await asyncio.sleep(0)
+            got = await deps.plan.get(pid)
+            if got is not None and got.status is PlanStatus.SENT:
+                break
+        assert b.channel.sent
+
+    async def test_pg_scan_is_throttled(self, monkeypatch):
+        deps, b = fakes.build_fake_deps(reply=LONG_REPLY)
+        c = assemble(deps, "wx:me")
+        b.cache.index.clear()
+
+        calls = {"n": 0}
+        real_due = deps.plan.due
+
+        async def counting_due(now, *, limit):
+            calls["n"] += 1
+            return await real_due(now, limit=limit)
+
+        monkeypatch.setattr(deps.plan, "due", counting_due)
+
+        # ticker 500ms 一跳，10 秒内只该扫一次 PG
+        for _ in range(10):
+            await c.sender.tick(deps.clock.now())
+            deps.clock.advance(milliseconds=500)
+        assert calls["n"] == 1
+
+        deps.clock.advance(seconds=10)
+        await c.sender.tick(deps.clock.now())
+        assert calls["n"] == 2
+
+    async def test_drain_waits_for_inflight(self):
+        """stop 之前必须等在途轮次收尾，否则关库后还有协程在写。"""
+        deps, b = fakes.build_fake_deps(reply=LONG_REPLY)
+        c = assemble(deps, "wx:me")
+        _, pid = await self._scheduled(c, deps)
+        deps.clock.advance(seconds=30)
+
+        await c.sender.tick(deps.clock.now())
+        await c.sender.drain(timeout=2.0)
+        assert (await deps.plan.get(pid)).status is PlanStatus.SENT  # type: ignore[union-attr]
+        assert b.channel.sent

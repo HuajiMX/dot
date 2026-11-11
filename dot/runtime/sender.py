@@ -47,6 +47,7 @@ class Sender:
         self.o = orchestrator
         self.latest_plan: dict[str, int] = {}
         self.inflight: set[str] = set()
+        self._tasks: set[asyncio.Task] = set()
         self._last_pg_scan: datetime | None = None
         self.log = logger or logging.getLogger("dot")
 
@@ -83,26 +84,39 @@ class Sender:
                                              PlanStatus.SENDING):
                 continue  # 已被别的路径处理
             self.inflight.add(plan.aud_id)
-            asyncio.create_task(self._run(plan))
+            task = asyncio.create_task(self._run(plan))
+            self._tasks.add(task)
+            task.add_done_callback(self._tasks.discard)
 
     async def _due(self, now: datetime) -> list[StoredPlan]:
-        """优先读唤醒索引；Redis 不可用时 PG 扫描并节流。"""
-        if self._last_pg_scan is None or \
-                now - self._last_pg_scan >= PG_SCAN_INTERVAL:
-            try:
-                pairs = await self.d.cache.due_plans(now, limit=TICK_BATCH)
-                if pairs:
-                    out = []
-                    for pid, _aud in pairs:
-                        p = await self.d.plan.get(pid)
-                        if p is not None and p.status is PlanStatus.PENDING:
-                            out.append(p)
-                    if out:
-                        return out
-            except CacheUnavailable:
-                self._last_pg_scan = now
+        """优先读唤醒索引；索引可用但为空时不立刻回落 PG（索引允许被丢）。"""
+        try:
+            pairs = await self.d.cache.due_plans(now, limit=TICK_BATCH)
+        except CacheUnavailable:
+            return await self._pg_due(now)
+
+        out: list[StoredPlan] = []
+        for pid, _aud in pairs:
+            p = await self.d.plan.get(pid)
+            if p is not None and p.status is PlanStatus.PENDING:
+                out.append(p)
+        if out:
+            return out
+        return await self._pg_due(now)
+
+    async def _pg_due(self, now: datetime) -> list[StoredPlan]:
+        """PG 兜底扫描：每 PG_SCAN_INTERVAL 最多一次（架构 7 章）。"""
+        if self._last_pg_scan is not None \
+                and now - self._last_pg_scan < PG_SCAN_INTERVAL:
+            return []
         self._last_pg_scan = now
         return await self.d.plan.due(now, limit=TICK_BATCH)
+
+    async def drain(self, timeout: float = 5.0) -> None:
+        """停止时等在途轮次收尾，避免 terminate 之后还往外发消息。"""
+        pending = [t for t in self._tasks if not t.done()]
+        if pending:
+            await asyncio.wait(pending, timeout=timeout)
 
     async def _run(self, plan: StoredPlan) -> None:
         try:
