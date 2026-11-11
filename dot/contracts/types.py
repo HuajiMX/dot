@@ -232,6 +232,7 @@ class RawHit:
     related: float      # 0~1，与当前对象/主题的关联
     source_aud: str
     immutable: bool
+    visibility: str = "private"   # private / group / global，出口校验用
 
 
 @dataclass(frozen=True, slots=True)
@@ -245,6 +246,7 @@ class MemoryHit:
     tier: Tier
     source_aud: str
     immutable: bool
+    visibility: str = "private"
 
 
 @dataclass(frozen=True, slots=True)
@@ -330,6 +332,7 @@ class PromptPack:
     total_tokens: int
     dropped: tuple[str, ...]     # 裁掉了什么，进 trace
     memory_ids: tuple[int, ...]  # 用了哪几条记忆，出口校验与 trace 都要
+    memories: tuple[MemoryHit, ...] = ()  # 对应 hits，trace 记档位分布用
 
 
 class TokenCounter(Protocol):

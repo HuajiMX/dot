@@ -176,10 +176,11 @@ def check() -> list[str]:
             for call in banned_calls(tree):
                 errors.append(f"[D2] {rel}: 调用 {call}（时间/随机/环境由调用方传入）")
 
-        # D3：pipeline 只 import contracts + domain
+        # D3：pipeline 只 import contracts + domain（含包内自身模块）
         if layer == "pipeline":
             for t in tops:
-                if t.startswith("dot.") and t not in ("dot.contracts", "dot.domain"):
+                if t.startswith("dot.") and t not in (
+                        "dot.contracts", "dot.domain", "dot.pipeline"):
                     errors.append(f"[D3] {rel}: import {t}（pipeline 只依赖 contracts/domain）")
 
         # D4：astrbot 只许四个文件
