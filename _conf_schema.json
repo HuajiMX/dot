@@ -1,4 +1,9 @@
 {
+  "agent_id": {
+    "type": "string",
+    "description": "本机器人实例的标识（会话与记忆按它分组）。留空则用平台 self_id，再没有就用 default",
+    "default": ""
+  },
   "pg_dsn": {
     "type": "string",
     "description": "PostgreSQL 连接串，如 postgresql://user:pass@localhost:5432/dot",

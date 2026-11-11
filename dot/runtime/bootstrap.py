@@ -167,8 +167,13 @@ async def build(context: Any, raw_cfg: dict | None = None) -> Components:
     life_service = LifeService(life_repo, evt, llm, cfg, clock,
                                random.Random(cfg.rng_seed), log)
 
-    agent_id = str(getattr(context, "self_id", "") or
-                   (raw_cfg or {}).get("agent_id", "") or "default")
+    # agent_id 是会话与记忆的分组键：配置写死的最准，其次平台 self_id
+    agent_id = str((raw_cfg or {}).get("agent_id", "")
+                   or getattr(context, "self_id", "") or "")
+    if not agent_id:
+        log.warning("未取到 agent_id，退回 default：多实例会共用记忆分组，"
+                    "建议在插件配置里显式填写")
+        agent_id = "default"
     rng = random.Random(cfg.rng_seed)
 
     deps = Deps(
