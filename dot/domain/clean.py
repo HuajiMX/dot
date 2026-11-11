@@ -117,46 +117,48 @@ def pick_best(drafts: Sequence[Draft], style: StyleProfile) -> Draft:
 
 
 _SENT_END = "。！？!?～~…\n"
+# 分句边界（长句再切用）。顿号也计入，真人打字本来就一段一顿。
+_CLAUSE_END = "，,、；;"
 
 
 def split(text: str, style: StyleProfile, cfg: SplitConfig) -> tuple[str, ...]:
     """分段（设计 3.3）：首句 8~15 字先出，剩余按标点切，最多 3 段。
 
     只有一段时返回单元素元组；空文本返回空元组（调用方按失败处理）。
+    函数保证 ``"".join(split(...))`` 与入参只差首尾空白，不丢字。
     """
     text = text.strip()
     if not text:
         return ()
 
-    sentences = _sentences(text)
+    sentences = _cut_keep(text, _SENT_END)
     if not sentences:
         return (text,)
+    if cfg.max_segments <= 1:
+        return (text,)
 
-    first, used = _take_first(sentences, cfg)
-    rest = sentences[used:]
+    first, used, leftover = _take_first(sentences, cfg)
+    rest = ([leftover] if leftover.strip() else []) + list(sentences[used:])
     if not rest:
         return (first,)
 
-    if cfg.max_segments <= 1:
-        return ("".join(sentences).strip(),)
-
-    # 剩余部分再按句子均分到 max_segments - 1 段
-    slots = cfg.max_segments - 1
+    # 剩余部分：超长句先按逗号切，再均分到 max_segments - 1 段
+    rest = _soft_split(rest, cfg.first_max)
     segments = [first]
-    for c in _split_evenly(rest, slots):
+    for c in _split_evenly(rest, cfg.max_segments - 1):
         c = c.strip()
         if c:
             segments.append(c)
     return tuple(segments)
 
 
-def _sentences(text: str) -> list[str]:
-    """按句末标点切句，保留标点。"""
+def _cut_keep(text: str, seps: str) -> list[str]:
+    """按给定标点切分，标点跟着前一段保留。"""
     out: list[str] = []
     buf = ""
     for ch in text:
         buf += ch
-        if ch in _SENT_END:
+        if ch in seps:
             out.append(buf)
             buf = ""
     if buf.strip():
@@ -164,24 +166,58 @@ def _sentences(text: str) -> list[str]:
     return [s for s in out if s.strip()]
 
 
-def _take_first(sentences: Sequence[str], cfg: SplitConfig) -> tuple[str, int]:
-    """首段：凑到 first_min 字，不超过 first_max 字。返回 (首段, 消费句数)。"""
+def _break_long(s: str, limit: int, floor: int) -> tuple[str, str]:
+    """把超长句切成 (头, 尾)。优先在 floor~limit 字之间的逗号处断，不断词。"""
+    limit = max(limit, floor, 1)
+    head = s[:limit]
+    for i in range(len(head) - 1, floor - 2, -1):
+        if i >= 0 and head[i] in _CLAUSE_END:
+            cut = i + 1
+            return head[:cut], s[cut:]
+    return head, s[limit:]
+
+
+def _take_first(
+    sentences: Sequence[str], cfg: SplitConfig
+) -> tuple[str, int, str]:
+    """首段：凑到 first_min 字，不超过 first_max 字。
+
+    返回 (首段, 消费句数, 被切开那段的剩余)。剩余要还给后续分段，
+    否则长句会被截断丢字。
+    """
     buf = ""
-    used = 0
-    for s in sentences:
-        used += 1
-        if not buf and len(s) >= cfg.first_max:
-            return s, used
+    for i, s in enumerate(sentences):
+        if not buf:
+            if len(s) >= cfg.first_max:
+                head, tail = _break_long(s, cfg.first_max, cfg.first_min)
+                return head, i + 1, tail
+            buf = s
+            if len(buf) >= cfg.first_min:
+                return buf, i + 1, ""
+            continue
         if len(buf) + len(s) <= cfg.first_max:
             buf += s
             if len(buf) >= cfg.first_min:
-                return buf, used
-        else:
-            if len(buf) >= cfg.first_min:
-                # 这句放不下，留给后面的段
-                return buf, used - 1
-            return s[:cfg.first_max], used
-    return buf or sentences[0], max(len(sentences), 1)
+                return buf, i + 1, ""
+            continue
+        if len(buf) >= cfg.first_min:
+            # 这句放不下，整句留给后面的段
+            return buf, i, ""
+        # 头段还不够短，但这句放不下：切一句补足
+        head, tail = _break_long(s, cfg.first_max - len(buf), 1)
+        return buf + head, i + 1, tail
+    return buf or sentences[0], len(sentences), ""
+
+
+def _soft_split(sentences: Sequence[str], threshold: int) -> list[str]:
+    """超长句按逗号再切短，让后续段落更像人手打出来的。"""
+    out: list[str] = []
+    for s in sentences:
+        if len(s) <= threshold:
+            out.append(s)
+            continue
+        out.extend(_cut_keep(s, _CLAUSE_END))
+    return out or list(sentences)
 
 
 def _split_evenly(sentences: Sequence[str], slots: int) -> list[str]:

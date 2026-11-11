@@ -129,7 +129,8 @@ def build(inp: PromptInput, budget_tokens: int, counter: TokenCounter,
 
     return PromptPack(parts=tuple(parts), total_tokens=total,
                       dropped=tuple(dropped),
-                      memory_ids=tuple(h.id for h in hits))
+                      memory_ids=tuple(h.id for h in hits),
+                      memories=tuple(hits))
 
 
 def _mark(dropped: list[str], name: str) -> None:

@@ -56,7 +56,7 @@ def to_hit(raw: RawHit, now: datetime, cfg: ScoreConfig, cut: TierCut) -> Memory
         tier = Tier.ASSERT if raw.immutable else Tier.VAGUE
     return MemoryHit(id=raw.id, content=raw.content, ts=raw.ts, score=s,
                      tier=tier, source_aud=raw.source_aud,
-                     immutable=raw.immutable)
+                     immutable=raw.immutable, visibility=raw.visibility)
 
 
 def to_hits(raws: Sequence[RawHit], now: datetime, cfg: ScoreConfig,
