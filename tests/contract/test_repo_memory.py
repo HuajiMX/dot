@@ -109,8 +109,8 @@ async def test_recent_summaries(db):
 async def test_all_salience(db):
     r = PgMemoryRepo(db, StubEmbed())
     await r.add([_mem("一", salience=0.3), _mem("二", salience=0.7)])
-    got = await r.all_salience(AGENT, AUD)
-    assert sorted(got) == [0.3, 0.7]
+    # salience 列是 REAL，取回来带 float32 误差，断言要按近似比
+    assert sorted(await r.all_salience(AGENT, AUD)) == pytest.approx([0.3, 0.7])
 
 
 async def test_add_from_event(db):

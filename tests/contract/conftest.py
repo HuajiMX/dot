@@ -48,16 +48,21 @@ def _tcp_ok(url: str, default_port: int) -> bool:
 
 
 @pytest.fixture(scope="session")
-def infra() -> None:
-    """端口探活，一次就够；不通直接跳过整个契约测试目录。"""
+def pg_ready() -> None:
+    """PG 端口探活，一次就够；不通只跳过依赖 PG 的用例。"""
     if not _tcp_ok(PG_DSN, 5432):
-        pytest.skip(f"PG 不可用（{PG_DSN}），先 docker compose up -d")
+        pytest.skip(f"PG 不可用（{PG_DSN}）；python tools/dev_db.py exec -- ...")
+
+
+@pytest.fixture(scope="session")
+def redis_ready() -> None:
+    """Redis 端口探活。Redis 在设计里可降级，缺了不该拖累 PG 那部分。"""
     if not _tcp_ok(REDIS_URL, 6379):
-        pytest.skip(f"Redis 不可用（{REDIS_URL}），先 docker compose up -d")
+        pytest.skip(f"Redis 不可用（{REDIS_URL}）")
 
 
 @pytest.fixture
-async def db(infra: None) -> AsyncIterator[Db]:
+async def db(pg_ready: None) -> AsyncIterator[Db]:
     d = Db(PG_DSN, DIM)
     try:
         await asyncio.wait_for(d.connect(), CONNECT_TIMEOUT_S)
@@ -73,7 +78,7 @@ async def db(infra: None) -> AsyncIterator[Db]:
 
 
 @pytest.fixture
-async def cache(infra: None) -> AsyncIterator[RedisCache]:
+async def cache(redis_ready: None) -> AsyncIterator[RedisCache]:
     c = RedisCache(REDIS_URL)
     try:
         await asyncio.wait_for(c.connect(), CONNECT_TIMEOUT_S)
