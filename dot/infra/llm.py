@@ -97,6 +97,9 @@ class AstrbotLlmPort:
         raise Alert("provider 无可用调用签名")
 
     async def embed(self, texts: Sequence[str]) -> list[list[float]]:
+        """取向量。未配置 embedding provider 时按不可用处理，由调用方降级。"""
+        if not self._embed_id:
+            raise Alert("未配置 embedding provider，检索按两因子降级")
         prov = self.provider(self._embed_id)
         out: list[list[float]] = []
         for t in texts:

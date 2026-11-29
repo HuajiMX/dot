@@ -48,12 +48,14 @@ class PgMemoryRepo:
 
     async def _search_vector(self, q: MemoryQuery,
                              vec: list[float]) -> list[RawHit]:
+        # 不能写 ``embedding IS NOT NULL``：embedding provider 上线前写入的旧记忆
+        # 没有向量，一旦过滤就永远回忆不起来。NULL 距离排到最后，按时间兜底。
         sql = (
-            "SELECT id, content, ts, 1 - (embedding <=> $1::vector) AS sim, "
+            "SELECT id, content, ts, "
+            "COALESCE(1 - (embedding <=> $1::vector), 0.0) AS sim, "
             "salience, aud_id, immutable, visibility FROM memory "
             "WHERE agent_id = $2 AND (visibility = 'global' OR aud_id = $3) "
-            "AND embedding IS NOT NULL "
-            "ORDER BY embedding <=> $1::vector LIMIT $4")
+            "ORDER BY embedding <=> $1::vector NULLS LAST, ts DESC LIMIT $4")
         async with self._db.pool.acquire() as conn:
             rows = await conn.fetch(sql, to_vec(vec), q.agent_id, q.aud_id,
                                     q.limit)
@@ -149,11 +151,15 @@ class PgMemoryRepo:
                              ts: datetime, salience: float, immutable: bool,
                              source_seq: int, visibility: str = "private",
                              embedding: Sequence[float] | None = None) -> int:
+        """写一条记忆。调用方没给向量就自己算；算不出来照样写（NULL 可检索）。"""
+        vec = tuple(embedding) if embedding else None
+        if vec is None:
+            got = await self._embed_one(content)
+            vec = tuple(got) if got else None
         return await self.add([NewMemory(
             agent_id=agent_id, aud_id=aud_id, content=content, ts=ts,
             salience=salience, immutable=immutable, visibility=visibility,
-            source_seq=source_seq,
-            embedding=tuple(embedding) if embedding else None)])
+            source_seq=source_seq, embedding=vec)])
 
 
 def _n(tag: str) -> int:

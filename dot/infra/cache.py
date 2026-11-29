@@ -91,6 +91,15 @@ class RedisCache:
         self.log = logger or logging.getLogger("dot")
 
     async def connect(self) -> None:  # pragma: no cover - 需要真 Redis
+        """连接 Redis。``url`` 留空表示不启用缓存，全部操作走 CacheUnavailable。
+
+        没有 Redis 不是故障：唤醒索引退化为 PG 扫描，状态缓存退化为每次读事件表
+        （架构 9 章降级矩阵）。
+        """
+        if not self._url.strip():
+            self.log.info("未配置 redis_url，不启用缓存：唤醒索引与状态缓存走 PG 回落")
+            self._r = None
+            return
         import redis.asyncio as aioredis
         self._r = aioredis.from_url(self._url, decode_responses=True)
 

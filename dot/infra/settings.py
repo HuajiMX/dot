@@ -20,10 +20,14 @@ from dot.contracts.types import (
 )
 
 # 必填键（缺失即拒载）
+#
+# ``redis_url`` 与 ``embedding_provider`` 不在其中：两者都有设计内的降级路径
+# （架构 9 章降级矩阵）——Redis 缺席时走 PG 直查并节流，embedding 缺席时
+# 检索退化为「时间 + 重要性」两因子。留空表示「明确不要」，配了错值仍会校验。
 REQUIRED_KEYS = (
-    "pg_dsn", "redis_url",
+    "pg_dsn",
     "provider_small", "provider_mid", "provider_high",
-    "embedding_provider", "crisis_fast_model",
+    "crisis_fast_model",
 )
 
 
@@ -36,11 +40,11 @@ def parse(raw: Mapping[str, Any] | None) -> Settings:
 
     return Settings(
         pg_dsn=str(cfg["pg_dsn"]).strip(),
-        redis_url=str(cfg["redis_url"]).strip(),
+        redis_url=str(cfg.get("redis_url") or "").strip(),
         provider_small=str(cfg["provider_small"]).strip(),
         provider_mid=str(cfg["provider_mid"]).strip(),
         provider_high=str(cfg["provider_high"]).strip(),
-        embedding_provider=str(cfg["embedding_provider"]).strip(),
+        embedding_provider=str(cfg.get("embedding_provider") or "").strip(),
         embedding_dim=_int(cfg.get("embedding_dim"), 1024, minimum=8),
         persona_version=_int(cfg.get("persona_version"), 1, minimum=1),
         prompt_budget_tokens=_int(cfg.get("prompt_budget_tokens"), 8000, minimum=1500),
@@ -73,10 +77,13 @@ def check_providers(settings: Settings, resolver: Any) -> None:
 
     ``resolver`` 是一个 ``(provider_id) -> object | None`` 的可调用对象，
     由 runtime/bootstrap 传 AstrBot 的 get_provider_by_id 包装。
+
+    ``embedding_provider`` 留空表示不启用向量检索（走两因子降级），不参与校验。
     """
     ids = [settings.provider_small, settings.provider_mid,
-           settings.provider_high, settings.embedding_provider,
-           settings.crisis_fast_model]
+           settings.provider_high, settings.crisis_fast_model]
+    if settings.embedding_provider:
+        ids.append(settings.embedding_provider)
     missing = [pid for pid in ids if resolver(pid) is None]
     if missing:
         from dot.contracts.errors import ProviderMissing

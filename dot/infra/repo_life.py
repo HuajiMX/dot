@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import logging
 from datetime import date, timedelta
+from typing import Any
 
 from dot.contracts.types import Fact, LifeItem
 
@@ -70,7 +71,7 @@ class PgLifeRepo:
             rows = await conn.fetch("SELECT name, facts_json FROM life_entity")
         out: list[Fact] = []
         for r in rows:
-            for k, v in _json(r["facts_json"]).items():
+            for k, v in _json_dict(r["facts_json"]).items():
                 out.append(Fact(subject=r["name"], predicate=str(k),
                                 obj=str(v)))
         return out
@@ -120,15 +121,30 @@ class PgLifeRepo:
         return [r["content"] for r in rows]
 
 
-def _json(v: object) -> dict:
-    if isinstance(v, str):
-        return dict(json.loads(v))
-    return dict(v or {})  # type: ignore[arg-type]
+def _json(v: object) -> Any:
+    """jsonb 列 → Python 值。
+
+    jsonb 列既能存数组（剧情线的 beats）也能存对象（facts / checks），
+    统一按原样解析，具体形状由调用方自己校验。
+    """
+    if v is None:
+        return None
+    if isinstance(v, (str, bytes, bytearray)):
+        try:
+            return json.loads(v)
+        except (ValueError, TypeError):
+            return None
+    return v
+
+
+def _json_dict(v: object) -> dict:
+    got = _json(v)
+    return got if isinstance(got, dict) else {}
 
 
 def _item(r: object) -> LifeItem:
     d = dict(r)  # type: ignore[arg-type]
-    checks = _json(d.get("checks_json") or {})
+    checks = _json_dict(d.get("checks_json"))
     return LifeItem(day=d["day"], content=d["content"],
                     entities=tuple(checks.get("entities", ())),
                     arc_id=checks.get("arc_id"), source=d["source"])

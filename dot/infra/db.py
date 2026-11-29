@@ -1,17 +1,15 @@
 """连接池、建表、迁移版本（架构 3 章 infra/db.py）。
 
 十张业务表 + 一张元信息表。``embedding_dim`` 由配置注入，不写死（规格 4.2）。
-向量列以文本形式传参（``$1::vector``），不硬依赖 pgvector Python 包；
-装了 pgvector 时自动注册更高效的编解码。
+
+向量一律以**文本**形式传参（``$1::vector``），不注册 asyncpg 的 vector codec：
+codec 是按连接注册的，而连接池里的连接各注册一次很容易漏，漏掉的连接会把
+list 当文本编码、注册过的连接又拒绝文本，最后变成「有时能用有时不能」。
+文本传输每次多 KB 级开销，换一条确定性的代码路径。
 """
 from __future__ import annotations
 
 import logging
-
-try:  # 可选依赖：装了就用原生编解码
-    from pgvector.asyncpg import register_vector
-except Exception:  # pragma: no cover - 缺包时走文本编码
-    register_vector = None
 
 SCHEMA_VERSION = 1
 
@@ -168,12 +166,6 @@ class Db:
     async def connect(self) -> None:  # pragma: no cover - 需要真 PG
         import asyncpg
         self._pool = await asyncpg.create_pool(self._dsn, min_size=1, max_size=8)
-        if register_vector is not None:
-            async with self._pool.acquire() as conn:
-                try:
-                    await register_vector(conn)
-                except Exception:
-                    self.log.warning("register_vector 失败，回落到文本编码")
 
     async def close(self) -> None:  # pragma: no cover
         if self._pool is not None:
