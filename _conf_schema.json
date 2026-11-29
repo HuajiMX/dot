@@ -8,37 +8,49 @@
     "type": "string",
     "description": "PostgreSQL 连接串，如 postgresql://user:pass@localhost:5432/dot（须装 pgvector 扩展）",
     "default": "",
-    "hints": ["必填"]
+    "hints": [
+      "必填"
+    ]
   },
   "redis_url": {
     "type": "string",
     "description": "Redis 连接串，如 redis://localhost:6379/0。留空表示不启用缓存，唤醒索引与状态缓存退化为 PG 直查",
     "default": "",
-    "hints": ["可选"]
+    "hints": [
+      "可选"
+    ]
   },
   "provider_small": {
     "type": "string",
     "description": "闲聊轮次使用的 provider ID（AstrBot 中配置）",
     "default": "",
-    "hints": ["必填"]
+    "hints": [
+      "必填"
+    ]
   },
   "provider_mid": {
     "type": "string",
     "description": "正常对话轮次使用的 provider ID",
     "default": "",
-    "hints": ["必填"]
+    "hints": [
+      "必填"
+    ]
   },
   "provider_high": {
     "type": "string",
     "description": "情感冲突、关系节点轮次使用的 provider ID",
     "default": "",
-    "hints": ["必填"]
+    "hints": [
+      "必填"
+    ]
   },
   "embedding_provider": {
     "type": "string",
     "description": "向量嵌入 provider ID。留空表示不启用向量检索，记忆召回退化为「时间 + 重要性」两因子",
     "default": "",
-    "hints": ["可选"]
+    "hints": [
+      "可选"
+    ]
   },
   "embedding_dim": {
     "type": "int",
@@ -54,6 +66,11 @@
     "type": "int",
     "description": "prompt 七段总预算（token），裁剪目标为 6000",
     "default": 8000
+  },
+  "reply_max_chars": {
+    "type": "int",
+    "description": "单条回复字数上限（覆盖人设卡片）。越小越像随手回一句，建议 30~60",
+    "default": 45
   },
   "crisis_fast_model": {
     "type": "string",
@@ -169,10 +186,22 @@
     "description": "记忆打分参数",
     "default": {},
     "items": {
-      "w_sim": { "type": "float", "default": 0.40 },
-      "w_recency": { "type": "float", "default": 0.30 },
-      "w_salience": { "type": "float", "default": 0.15 },
-      "w_related": { "type": "float", "default": 0.15 },
+      "w_sim": {
+        "type": "float",
+        "default": 0.4
+      },
+      "w_recency": {
+        "type": "float",
+        "default": 0.3
+      },
+      "w_salience": {
+        "type": "float",
+        "default": 0.15
+      },
+      "w_related": {
+        "type": "float",
+        "default": 0.15
+      },
       "recency_half_life_h": {
         "type": "float",
         "description": "时间因子半衰期（小时）",
@@ -182,14 +211,30 @@
   },
   "split": {
     "type": "object",
-    "description": "分段参数",
+    "description": "分段参数（默认一条发完；想恢复多段连发把 max_segments 调大、first_max 调小）",
     "default": {},
     "items": {
-      "first_min": { "type": "int", "default": 8 },
-      "first_max": { "type": "int", "default": 15 },
-      "max_segments": { "type": "int", "default": 3 },
-      "gap_min_ms": { "type": "int", "default": 1000 },
-      "gap_max_ms": { "type": "int", "default": 2000 }
+      "first_min": {
+        "type": "int",
+        "default": 8
+      },
+      "first_max": {
+        "type": "int",
+        "default": 40
+      },
+      "max_segments": {
+        "type": "int",
+        "default": 1,
+        "description": "最多发几条。1 = 一条发完（默认）；3 = 设计里的三段分条"
+      },
+      "gap_min_ms": {
+        "type": "int",
+        "default": 1000
+      },
+      "gap_max_ms": {
+        "type": "int",
+        "default": 2000
+      }
     }
   },
   "state": {
@@ -197,8 +242,14 @@
     "description": "状态参数",
     "default": {},
     "items": {
-      "energy_decay_per_hour": { "type": "float", "default": 0.08 },
-      "silence_decay_per_hour": { "type": "float", "default": 0.05 },
+      "energy_decay_per_hour": {
+        "type": "float",
+        "default": 0.08
+      },
+      "silence_decay_per_hour": {
+        "type": "float",
+        "default": 0.05
+      },
       "active_hours": {
         "type": "string",
         "description": "活跃时段起止小时，逗号分隔，如 8,24",

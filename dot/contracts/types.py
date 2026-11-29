@@ -494,6 +494,13 @@ class TierCut:
 
 @dataclass(frozen=True, slots=True)
 class SplitConfig:
+    """分条发送。默认值是设计里的三段分条。
+
+    生产默认由 ``settings.parse`` 给成单条（``max_segments=1``）：真人闲聊
+    不按字数切块，把一句完整的话拆几条发观感很差。想恢复三段分条，
+    在插件配置里把 ``split.max_segments`` 调大、``split.first_max`` 调回 15。
+    """
+
     first_min: int = 8
     first_max: int = 15
     max_segments: int = 3
@@ -535,6 +542,10 @@ class Settings:
     worker_queue_max: int = 1000
     trace_sample_rate: float = 0.1
     rng_seed: int | None = None  # 注入随机种子可复现；运行环境由 settings 解析器填充
+    # 回复长度上限，覆盖人设卡片里的 style.max_reply_chars。
+    # 放在 Settings 而不是只写在 persona 里：卡片落库后改代码不生效，
+    # 而「一句话说完」是行为级开关，得能在配置面板直接调。
+    reply_max_chars: int = 45
 
 
 def default_settings() -> Settings:

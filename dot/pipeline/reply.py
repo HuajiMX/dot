@@ -92,7 +92,9 @@ class Generator:
             async with self._sem:
                 got = await self._llm.complete(
                     messages, model_id=model_id,
-                    max_tokens=max(style.max_reply_chars, 48),
+                    # 中文一字约 1.5~2 token，按字数留三倍余量；
+                    # 卡在字数上限会让模型话没说完就断
+                    max_tokens=max(style.max_reply_chars * 3, 96),
                     temperature=0.9, no_think=True)
             return Draft(text=got.text, model_id=got.model_id,
                          cost=got.cost, finish_reason=got.finish_reason)

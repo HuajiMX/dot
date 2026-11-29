@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 from datetime import datetime
 
 from dot.contracts.types import (
@@ -136,7 +137,22 @@ class PersonaService:
         else:
             card, stances = row
         profile = _to_profile(card)
+        profile = self._apply_overrides(profile)
         self._cache[agent_id] = profile
+        return profile
+
+    def _apply_overrides(self, profile: PersonaProfile) -> PersonaProfile:
+        """配置覆盖人设卡片里的输出参数。
+
+        卡片是落库的（``persona_version`` 表），改 ``DEFAULT_CARD`` 对已建库
+        的环境不生效；而「一条消息多长」是行为级开关，得能在配置面板调，
+        所以 Settings 优先于卡片。
+        """
+        limit = int(getattr(self._cfg, "reply_max_chars", 0) or 0)
+        if limit >= 10 and limit != profile.style.max_reply_chars:
+            return replace(profile,
+                           style=replace(profile.style,
+                                         max_reply_chars=limit))
         return profile
 
     async def stance_view(self, agent_id: str) -> StanceView:
