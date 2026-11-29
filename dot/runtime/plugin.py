@@ -128,6 +128,7 @@ class DotPlugin(Star):
         msg = to_inbound(event)
         if not msg.text and not msg.is_voice:
             return
+        c.adopt_agent_id(msg.agent_id)
 
         turn = await c.ingest.accept(msg)      # 幂等入库，锁外
         if turn is None:

@@ -65,6 +65,21 @@ class Components:
     last_affect_confidence: float = 1.0
     _started: bool = field(default=False, repr=False)
 
+    def adopt_agent_id(self, agent_id: str) -> None:
+        """事件里的 bot id 与装配期不一致时对齐。
+
+        装配发生在平台实例就绪之前时（``platform_insts`` 还空着），agent_id 会
+        退回 default，而入库用的是 ``event.get_self_id()``。两边不同源会让记忆
+        按两个分组分裂：真实消息写进 10001，``/dot memory`` 却查 default。
+        以事件为准纠正，并告警，让配置问题不至于静默累积。
+        """
+        if not agent_id or agent_id == self.agent_id:
+            return
+        log.warning("agent_id 对齐：装配时 %s，事件里 %s（以事件为准）",
+                    self.agent_id, agent_id)
+        self.agent_id = agent_id
+        self.scheduler.agent = agent_id
+
     async def start(self) -> None:
         if self._started:
             return
@@ -136,6 +151,20 @@ class _NullLife:
         return 0
 
 
+def _platform_self_id(context: Any) -> str:
+    """从平台实例取 bot 自身 id。
+
+    启动期 ``Context`` 没有 self_id，但平台适配器实例上有 ``client_self_id``，
+    这正是 ``event.get_self_id()`` 返回的那个值——两边同源，agent_id 才一致。
+    """
+    manager = getattr(context, "platform_manager", None)
+    for inst in getattr(manager, "platform_insts", None) or []:
+        cid = str(getattr(inst, "client_self_id", "") or "").strip()
+        if cid:
+            return cid
+    return ""
+
+
 async def build(context: Any, raw_cfg: dict | None = None) -> Components:
     """生产装配：建连接 → 装适配 → 三项启动校验 → assemble。"""
     cfg: Settings = parse(raw_cfg)
@@ -167,9 +196,12 @@ async def build(context: Any, raw_cfg: dict | None = None) -> Components:
     life_service = LifeService(life_repo, evt, llm, cfg, clock,
                                random.Random(cfg.rng_seed), log)
 
-    # agent_id 是会话与记忆的分组键：配置写死的最准，其次平台 self_id
+    # agent_id 是会话与记忆的分组键：配置写死的最准，其次平台 self_id，
+    # 再次平台实例的 client_self_id（启动期 Context 没有 self_id）
     agent_id = str((raw_cfg or {}).get("agent_id", "")
                    or getattr(context, "self_id", "") or "")
+    if not agent_id:
+        agent_id = _platform_self_id(context)
     if not agent_id:
         log.warning("未取到 agent_id，退回 default：多实例会共用记忆分组，"
                     "建议在插件配置里显式填写")
