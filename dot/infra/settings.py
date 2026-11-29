@@ -78,13 +78,17 @@ def check_providers(settings: Settings, resolver: Any) -> None:
     ``resolver`` 是一个 ``(provider_id) -> object | None`` 的可调用对象，
     由 runtime/bootstrap 传 AstrBot 的 get_provider_by_id 包装。
 
+    用 ``not resolver(pid)`` 而不是 ``resolver(pid) is None``：实际传入的
+    ``AstrbotLlmPort.can_resolve`` 返回 bool，``False is None`` 恒为假，
+    这道校验会静默失效（配错 provider 直到发消息才炸）。
+
     ``embedding_provider`` 留空表示不启用向量检索（走两因子降级），不参与校验。
     """
     ids = [settings.provider_small, settings.provider_mid,
            settings.provider_high, settings.crisis_fast_model]
     if settings.embedding_provider:
         ids.append(settings.embedding_provider)
-    missing = [pid for pid in ids if resolver(pid) is None]
+    missing = [pid for pid in ids if pid and not resolver(pid)]
     if missing:
         from dot.contracts.errors import ProviderMissing
         raise ProviderMissing("provider 无法解析：" + "、".join(sorted(set(missing))))

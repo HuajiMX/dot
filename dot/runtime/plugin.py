@@ -129,6 +129,11 @@ class DotPlugin(Star):
         if not msg.text and not msg.is_voice:
             return
         c.adopt_agent_id(msg.agent_id)
+        # provider 校验只跑一次：装配期 provider 还没加载，只能等到这里
+        bad = c.verify_ready()
+        if bad:
+            self.log.error("dot 不可用，本条消息丢弃：%s", bad)
+            return
 
         turn = await c.ingest.accept(msg)      # 幂等入库，锁外
         if turn is None:

@@ -15,6 +15,7 @@ import random
 from dataclasses import dataclass, field
 from typing import Any
 
+from dot.contracts.errors import Fatal
 from dot.contracts.ports import Deps
 from dot.contracts.types import Settings
 from dot.infra.astrbot_channel import AstrbotChannel
@@ -64,6 +65,24 @@ class Components:
     cache: Any = None
     last_affect_confidence: float = 1.0
     _started: bool = field(default=False, repr=False)
+    _verify: Any = field(default=None, repr=False)
+    _verified: str | None = field(default=None, repr=False)
+
+    def verify_ready(self) -> str | None:
+        """首次消息到达时校验 provider，缺则返回错误描述。
+
+        AstrBot 的加载顺序是先插件、后 provider（日志里差 1 秒），装配期
+        解析 provider 必然全部落空。校验因此推迟到第一条消息：那时 provider
+        一定已经就绪，配错能立刻暴露，而不是拖到生成阶段才报一句超时。
+        只跑一次。
+        """
+        if self._verified is None:
+            self._verified = "pending"
+            try:
+                self._verified = self._verify() if self._verify else ""
+            except Exception as exc:  # noqa: BLE001 - 校验本身不许拖垮入口
+                self._verified = f"provider 校验异常：{exc}"
+        return self._verified if self._verified != "pending" else None
 
     def adopt_agent_id(self, agent_id: str) -> None:
         """事件里的 bot id 与装配期不一致时对齐。
@@ -181,8 +200,8 @@ async def build(context: Any, raw_cfg: dict | None = None) -> Components:
     llm = AstrbotLlmPort(context, cfg.embedding_provider, log)
     channel = AstrbotChannel(context, log)
 
-    # 启动校验：四个 provider ID 必须能解析（风险 A4）
-    check_providers(cfg, llm.can_resolve)
+    # provider 校验推迟到首条消息（见 Components.verify_ready）：
+    # AstrBot 先加载插件后加载 provider，这里检查必然全部落空
 
     evt = PgEventRepo(db, cache, metrics, log)
     plan = PgPlanRepo(db, log)
@@ -223,8 +242,19 @@ async def build(context: Any, raw_cfg: dict | None = None) -> Components:
     except Exception as exc:  # noqa: BLE001 - 首次启动写默认人格可能失败
         log.warning("身份核预载失败（下次读时重试）：%s", exc)
 
-    return assemble(deps, agent_id, db=db, cache=cache, life=life_service,
-                    workers=deps.jobs)
+    def _verify_providers() -> str:
+        """provider 可解析性（架构 6.1 启动校验，风险 A4）。返回空串表示通过。"""
+        try:
+            check_providers(cfg, llm.can_resolve)
+        except Fatal as exc:
+            log.error("dot 拒绝服务：%s", exc)
+            return str(exc)
+        return ""
+
+    comps = assemble(deps, agent_id, db=db, cache=cache,
+                     life=life_service, workers=deps.jobs)
+    comps._verify = _verify_providers
+    return comps
 
 
 class _CharCounter:
