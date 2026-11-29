@@ -25,7 +25,9 @@ import pytest
 from dot.infra.cache import RedisCache
 from dot.infra.db import Db
 
-PG_DSN = os.getenv("DOT_TEST_PG_DSN", "postgresql://dot:dot@127.0.0.1:5432/dot")
+# 库名必须是 dot_test，不能落到插件生产库上：本目录按 DIM=8 建表，
+# 建到生产库里会让 memory.embedding 变成 vector(8)，插件随即拒载
+PG_DSN = os.getenv("DOT_TEST_PG_DSN", "postgresql://dot@127.0.0.1:5432/dot_test")
 REDIS_URL = os.getenv("DOT_TEST_REDIS_URL", "redis://127.0.0.1:6379/15")
 
 # 向量维度取最小值，跑得快；真实部署由配置注入

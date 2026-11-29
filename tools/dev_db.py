@@ -26,7 +26,9 @@ from pathlib import Path
 
 HOST = "127.0.0.1"
 PORT = int(os.getenv("DOT_PGPORT", "5432"))
-DB = os.getenv("DOT_PGDB", "dot")
+# 与插件生产库分开：契约测试会按 DIM=8 建表，混用会把生产库的
+# memory.embedding 变成 vector(8)，插件启动时维度校验直接拒载
+DB = os.getenv("DOT_PGDB", "dot_test")
 USER = os.getenv("DOT_PGUSER", "dot")
 DATADIR = Path(os.getenv("DOT_PGDATA", "D:/dot-pgdata"))
 READY_TIMEOUT_S = 40.0
@@ -124,6 +126,10 @@ def start(wait: bool = True) -> subprocess.Popen[bytes] | None:
     """起库。已有实例在跑就直接返回 None。"""
     initdb_if_needed()
     if port_open():
+        # 复用已有实例时也要建库：dot_test 与生产库分开后，
+        # 用户自己起的实例里通常还没有这个库
+        if sql_ready():
+            ensure_database()
         print(f"[dev_db] 端口 {PORT} 已有实例在跑，直接复用")
         return None
     # 上次异常退出会留下 pid 文件，pg 自己会拒绝启动
