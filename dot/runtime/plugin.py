@@ -1,16 +1,23 @@
-"""DotPlugin（Star 子类）与消息规范化（架构 6.1）。
+"""插件逻辑与消息规范化（架构 6.1）。
 
-handler 只做三件事：入库（幂等）、危机分流、门控后落计划，然后
-``event.stop_event()`` 阻断 AstrBot 默认流水线。生成与等待全在后台
-协程里，不占事件总线（规格 2.2 原则）。
+**为什么这里没有装饰器**：AstrBot 的 star_manager 只在插件**主模块**
+（``data.plugins.<目录>.main``）范围内把 ``@filter.xxx`` 注册的 handler
+绑定到插件实例上（见 star_manager 的 ``get_handlers_by_module_name`` +
+``functools.partial(raw, star_cls)``）。定义在子模块里的 handler 永远
+停留在「未绑定函数」，调用时 ``event`` 被顶进 ``self`` 的位置，于是报
+``missing 1 required positional argument: 'event'``——插件看着加载成功，
+实际一条消息都没处理过。
+
+所以：装饰器与生命周期钩子全部留在 ``main.py`` 的 DotPlugin；
+这里只放不依赖 AstrBot 注册机制的逻辑（DotLogic），handler 只做三件事：
+入库（幂等）、危机分流、门控后落计划，然后 ``event.stop_event()`` 阻断
+AstrBot 默认流水线。生成与等待全在后台协程里，不占事件总线（规格 2.2）。
 """
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timezone
-
-from astrbot.api import logger as astrbot_logger
-from astrbot.api.event import AstrMessageEvent, filter
-from astrbot.api.star import Context, Star
+from typing import TYPE_CHECKING
 
 from dot.contracts.enums import Action
 from dot.contracts.errors import BotError, Fatal
@@ -18,8 +25,12 @@ from dot.contracts.types import InboundMsg, NewEvent, Turn
 from dot.domain import affect as affect_domain
 from dot.domain import delay as delay_domain
 from dot.domain import gate
-from dot.runtime import commands as cmd
 from dot.runtime.bootstrap import Components, build
+
+if TYPE_CHECKING:  # 只做类型用，运行时不一定装了 AstrBot（单测环境）
+    from astrbot.api.event import AstrMessageEvent
+
+log = logging.getLogger("dot")
 
 
 def to_inbound(event: AstrMessageEvent) -> InboundMsg:
@@ -58,18 +69,21 @@ def _has_voice(chain: object) -> bool:
         return False
 
 
-class DotPlugin(Star):
-    def __init__(self, context: Context, config: dict | None = None) -> None:
+class DotLogic:
+    """插件逻辑。不含任何 ``@filter`` 装饰器（原因见模块文档）。
+
+    ``main.py`` 的 ``DotPlugin`` 同时继承本类与 ``Star``：Star 负责
+    context/config 与生命周期，本类负责装配、决策与消息处理。
+    """
+
+    def __init__(self, context: object, config: dict | None = None) -> None:
+        self.context = context
         # AstrBot 4.x 的加载器按 ``Star(context, config=plugin_config)`` 实例化，
         # 但基类 __init__ 收到 config 后并不保存，这里自己留一份
-        super().__init__(context, config)
         self.config: dict = dict(config or {})
-        self.log = astrbot_logger
+        self.log = log
         self.c: Components | None = None
         self._starting: bool = False
-
-    async def initialize(self) -> None:  # AstrBot 生命周期钩子
-        await self._ensure_ready()
 
     async def _ensure_ready(self) -> bool:
         """惰性启动兜底：initialize 没被调用时，第一条消息前补一次装配。"""
@@ -79,8 +93,7 @@ class DotPlugin(Star):
             return False
         self._starting = True
         try:
-            raw = self._plugin_config()
-            self.c = await build(self.context, raw)
+            self.c = await build(self.context, self._plugin_config())
             await self.c.start()
             self.log.info("dot 插件已启动：agent=%s", self.c.agent_id)
             return True
@@ -106,12 +119,10 @@ class DotPlugin(Star):
         data = getattr(cfg, "data", None)
         return dict(data) if isinstance(data, dict) else {}
 
-    # ---- 私聊总入口 ----
-    @filter.event_message_type(filter.EventMessageType.PRIVATE_MESSAGE)
-    async def on_private(self, event: AstrMessageEvent) -> None:
+    async def handle_event(self, event: AstrMessageEvent) -> None:
+        """所有入口的公共壳：装配兜底 + 异常吞掉 + 阻断默认流水线。"""
         try:
             if not await self._ensure_ready() or self.c is None:
-                event.stop_event()
                 return
             await self._handle(event)
         except BotError as exc:
@@ -173,36 +184,11 @@ class DotPlugin(Star):
             await d.evt.append(NewEvent.silence(turn, decision.reason,
                                                 decision.action))
 
-    @filter.after_message_sent()
-    async def after_sent(self, event: AstrMessageEvent) -> None:
-        """仅观测用（规格 6.1）：不依赖它做送达确认。"""
-        self.log.debug("已发送 aud=%s", getattr(event, "unified_msg_origin", ""))
-
-    # ---- 指令 ----
-    @filter.command("dot_memory")
-    async def cmd_memory(self, event: AstrMessageEvent) -> None:
-        await self._ensure_ready()
-        if self.c is not None:
-            await cmd.memory(event, self.c)
-
-    @filter.command("dot_forget")
-    async def cmd_forget(self, event: AstrMessageEvent, arg: str = "") -> None:
-        await self._ensure_ready()
-        if self.c is not None:
-            await cmd.forget(event, self.c, arg)
-
-    @filter.command("dot_status")
-    async def cmd_status(self, event: AstrMessageEvent) -> None:
-        await self._ensure_ready()
-        if self.c is not None:
-            await cmd.status(event, self.c)
-
-    # ---- 退出 ----
-    async def terminate(self) -> None:
+    async def shutdown(self) -> None:
         if self.c is not None:
             await self.c.stop()
             self.c = None
             self.log.info("dot 插件已停止")
 
 
-__all__ = ["DotPlugin", "to_inbound"]
+__all__ = ["DotLogic", "to_inbound"]
