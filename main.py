@@ -2,12 +2,23 @@
 
 所有装配在 ``dot/runtime/bootstrap.py``；这里不写业务逻辑。
 处理器方法（私聊入口、三个指令）在 ``dot/runtime/plugin.py`` 的 DotPlugin。
+
+**sys.path 注入是必须的**：AstrBot 以 ``data.plugins.<目录名>.main`` 的形式
+导入插件（star_manager.py），插件目录本身不在 sys.path 里，``import dot``
+会直接 ModuleNotFoundError。
 """
 from __future__ import annotations
 
-from astrbot.api.star import register
+import sys
+from pathlib import Path
 
-from dot.runtime.plugin import DotPlugin
+_PLUGIN_DIR = str(Path(__file__).resolve().parent)
+if _PLUGIN_DIR not in sys.path:
+    sys.path.insert(0, _PLUGIN_DIR)
+
+from astrbot.api.star import register  # noqa: E402 - 须在 sys.path 注入之后
+
+from dot.runtime.plugin import DotPlugin  # noqa: E402 - 同上
 
 
 @register(

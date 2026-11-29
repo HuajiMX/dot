@@ -23,8 +23,13 @@ from dot.runtime.bootstrap import Components, build
 
 
 def to_inbound(event: AstrMessageEvent) -> InboundMsg:
-    """AstrMessageEvent → InboundMsg。字段用 getattr 兜，适配不同版本。"""
-    agent_id = str(getattr(event, "self_id", "") or "")
+    """AstrMessageEvent → InboundMsg。字段用 getattr 兜，适配不同版本。
+
+    ``agent_id`` 取 ``get_self_id()``（AstrBot 4.x 由 ``message_obj.self_id``
+    提供）；事件对象本身没有 ``self_id`` 属性，取错会静默退回 default。
+    """
+    getter = getattr(event, "get_self_id", None)
+    agent_id = str((getter() if callable(getter) else "") or "")
     aud_id = str(getattr(event, "unified_msg_origin", "") or "")
     msg_obj = getattr(event, "message_obj", None)
     mid = str(getattr(msg_obj, "message_id", "") or
@@ -54,8 +59,11 @@ def _has_voice(chain: object) -> bool:
 
 
 class DotPlugin(Star):
-    def __init__(self, context: Context) -> None:
-        super().__init__(context)
+    def __init__(self, context: Context, config: dict | None = None) -> None:
+        # AstrBot 4.x 的加载器按 ``Star(context, config=plugin_config)`` 实例化，
+        # 但基类 __init__ 收到 config 后并不保存，这里自己留一份
+        super().__init__(context, config)
+        self.config: dict = dict(config or {})
         self.log = astrbot_logger
         self.c: Components | None = None
         self._starting: bool = False
@@ -87,13 +95,16 @@ class DotPlugin(Star):
             self._starting = False
 
     def _plugin_config(self) -> dict:
-        getter = getattr(self, "get_config", None)
-        if getter is None:
-            return {}
-        got = getter()
-        if isinstance(got, dict):
-            return got
-        return getattr(got, "data", {}) or {}
+        """插件配置来自 ``Star.__init__`` 的 config 参数（AstrBotConfig 是 dict 子类）。
+
+        Star 基类没有 ``get_config`` 方法；早期实现按 ``self.get_config()``
+        取，除了拿到空字典再抛 ConfigInvalid 之外什么都不会发生，插件永远起不来。
+        """
+        cfg = getattr(self, "config", None)
+        if isinstance(cfg, dict):
+            return dict(cfg)
+        data = getattr(cfg, "data", None)
+        return dict(data) if isinstance(data, dict) else {}
 
     # ---- 私聊总入口 ----
     @filter.event_message_type(filter.EventMessageType.PRIVATE_MESSAGE)

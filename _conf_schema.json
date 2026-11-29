@@ -6,15 +6,15 @@
   },
   "pg_dsn": {
     "type": "string",
-    "description": "PostgreSQL 连接串，如 postgresql://user:pass@localhost:5432/dot",
+    "description": "PostgreSQL 连接串，如 postgresql://user:pass@localhost:5432/dot（须装 pgvector 扩展）",
     "default": "",
     "hints": ["必填"]
   },
   "redis_url": {
     "type": "string",
-    "description": "Redis 连接串，如 redis://localhost:6379/0",
+    "description": "Redis 连接串，如 redis://localhost:6379/0。留空表示不启用缓存，唤醒索引与状态缓存退化为 PG 直查",
     "default": "",
-    "hints": ["必填"]
+    "hints": ["可选"]
   },
   "provider_small": {
     "type": "string",
@@ -36,9 +36,9 @@
   },
   "embedding_provider": {
     "type": "string",
-    "description": "向量嵌入 provider ID",
+    "description": "向量嵌入 provider ID。留空表示不启用向量检索，记忆召回退化为「时间 + 重要性」两因子",
     "default": "",
-    "hints": ["必填"]
+    "hints": ["可选"]
   },
   "embedding_dim": {
     "type": "int",
