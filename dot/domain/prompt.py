@@ -39,6 +39,9 @@ SEC_MEMORY = 5
 SEC_RECENT = 6
 SEC_INSTRUCTION = 7
 
+# persona 段保留的背景条数（见 _render_persona 注释）
+PERSONA_BG_KEEP = 16
+
 SEG_NAMES = {
     SEC_PLATFORM: "平台与安全规则",
     SEC_PERSONA: "身份核",
@@ -163,7 +166,11 @@ def _render_persona(inp: PromptInput) -> str:
     p = inp.profile
     lines = [f"你是{p.name}。"]
     if p.background:
-        lines.append("你的情况：" + "；".join(p.background))
+        # 背景条目动辄几十条；全量塞进 system 会稀释关键指令，
+        # 弱模型在长 system 下注意力漂移（复读/串题）。取前若干条
+        # （卡片顺序即重要度），其余留在记忆/立场系统里按需浮出。
+        kept = list(p.background[:PERSONA_BG_KEEP])
+        lines.append("你的情况：" + "；".join(kept))
     if p.hard_facts:
         lines.append("这些是事实，不能改口：" + "；".join(p.hard_facts))
     if p.unfamiliar:
@@ -237,7 +244,8 @@ def _render_instruction(inp: PromptInput, *, with_examples: bool) -> str:
     lines: list[str] = []
     if inp.current:
         # 本轮原话是最后一条 user 消息（见 _to_messages），这里只留指路
-        lines.append("只回最后那条消息；更早的轮次都已经回过了。")
+        lines.append("只回对方最后那条消息。更早的轮次都已经回过了："
+                     "旧话题、旧回答一律不再提，直接答这句。")
     lines.append(f"本轮目标：{ins.goal}")
     if ins.must_not:
         lines.append("这轮不要：" + "、".join(_human_ban(m) for m in ins.must_not))

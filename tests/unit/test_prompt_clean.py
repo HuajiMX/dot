@@ -213,12 +213,12 @@ class TestCurrentTurnIsSeparated:
         pack = prompt_mod.build(
             prompt_input(current="豆豆是谁"), 8000, COUNTER, now=T0)
         ins = pack.parts[6].text
-        assert "只回最后那条消息" in ins
+        assert "只回对方最后那条消息" in ins
         assert pack.current == "豆豆是谁"
 
     def test_no_current_means_no_hint(self):
         pack = prompt_mod.build(prompt_input(), 8000, COUNTER, now=T0)
-        assert "只回最后那条消息" not in pack.parts[6].text
+        assert "只回对方最后那条消息" not in pack.parts[6].text
 
 
 def test_history_expands_to_real_turns():
@@ -250,3 +250,16 @@ def test_word_cap_keeps_smaller_empathy_value():
     emp = Empathy(mode=EmpathyMode.LISTEN, max_words=12, must_not=())
     hints = prompt_mod.behavior_from(emp, state(), max_chars=45)
     assert hints.max_words == 12
+
+
+def test_persona_background_is_capped():
+    """背景 50 条全量进 system 会稀释关键指令，弱模型注意力漂移。"""
+    from dataclasses import replace
+
+    from tests.fixtures.builders import persona
+    prof = replace(persona(),
+                   background=tuple(f"背景条目{i}" for i in range(50)))
+    pack = prompt_mod.build(prompt_input(profile=prof), 8000, COUNTER, now=T0)
+    text = pack.parts[1].text
+    assert "背景条目15" in text
+    assert "背景条目16" not in text
