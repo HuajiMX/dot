@@ -1,4 +1,5 @@
 """state 折叠与对账、stance 滤镜、life_rules 三道检查单测。"""
+from dataclasses import replace
 from datetime import date, timedelta
 
 from dot.contracts.enums import EvtKind, SessionStage
@@ -11,9 +12,11 @@ from dot.contracts.types import (
     Stance,
     StanceView,
     StateConfig,
+    default_settings,
 )
 from dot.domain import life_rules, stance
 from dot.domain import state as state_mod
+from dot.infra.service_state import StateService
 from tests.fixtures.builders import T0, evt, state
 
 SCFG = StateConfig()
@@ -130,6 +133,40 @@ class TestReconcile:
         v = state_mod.initial(T0)
         assert v.stage is SessionStage.QUIET
         assert v.peer_msg_count == 0
+
+    def test_initial_accepts_preset_relationship(self):
+        """预设熟人：冷启动关系直接用传入值，不从 0/0.3 起步。"""
+        rel = RelationshipView(intimacy=0.85, trust=0.9,
+                               initiative=0.0, cold_rounds=0)
+        v = state_mod.initial(T0, rel)
+        assert v.stage is SessionStage.QUIET
+        assert v.relationship.intimacy == 0.85
+        assert v.relationship.trust == 0.9
+
+
+class TestPresetLookup:
+    """service_state 的预设关系命中逻辑（QQ 号包含匹配）。"""
+
+    def _svc(self, presets: tuple) -> StateService:
+        cfg = replace(default_settings(), preset_relationships=presets)
+        return StateService(cache=None, evt_repo=None, clock=None, cfg=cfg)
+
+    def test_matching_qq_gets_preset(self):
+        svc = self._svc((("123456", 0.85, 0.9),))
+        v = svc._initial_for("aiocqhttp:FriendChat:123456", T0)
+        assert v.relationship.intimacy == 0.85
+        assert v.relationship.trust == 0.9
+
+    def test_stranger_keeps_default(self):
+        svc = self._svc((("123456", 0.85, 0.9),))
+        v = svc._initial_for("aiocqhttp:FriendChat:999999", T0)
+        assert v.relationship.intimacy == 0.0
+        assert v.relationship.trust == 0.3
+
+    def test_no_presets_is_untouched_default(self):
+        svc = self._svc(())
+        v = svc._initial_for("aiocqhttp:FriendChat:123456", T0)
+        assert v.relationship.intimacy == 0.0
 
 
 class TestStance:

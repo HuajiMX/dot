@@ -72,6 +72,11 @@
     "description": "单条回复字数上限（覆盖人设卡片）。越小越像随手回一句，建议 30~60",
     "default": 45
   },
+  "preset_relationships": {
+    "type": "string",
+    "description": "预设关系（JSON）：{\"QQ号\": {\"intimacy\": 0.85, \"trust\": 0.9}}。命中的 QQ 号冷启动直接是熟人（intimacy≥0.7 触发「说话随便」），不填则所有人都从陌生人聊起",
+    "default": ""
+  },
   "crisis_fast_model": {
     "type": "string",
     "description": "危机分类快通道模型 provider ID",

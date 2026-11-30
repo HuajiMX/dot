@@ -161,12 +161,14 @@ def _stage_of(view: StateView, now: datetime, last_activity: datetime | None,
         last_bot_sent_at=view.last_bot_sent_at, updated_at=view.updated_at)
 
 
-def initial(now: datetime) -> StateView:
-    """冷启动状态：关系从零起步。"""
+def initial(now: datetime,
+            relationship: RelationshipView | None = None) -> StateView:
+    """冷启动状态：关系从零起步；``relationship`` 传入预设关系（熟人直启）。"""
+    rel = relationship or RelationshipView(intimacy=0.0, trust=0.3,
+                                           initiative=0.0, cold_rounds=0)
     return StateView(
         stage=SessionStage.QUIET, energy=1.0, mood=0.0,
-        relationship=RelationshipView(intimacy=0.0, trust=0.3,
-                                      initiative=0.0, cold_rounds=0),
+        relationship=rel,
         peer_msg_count=0, silence_streak=0,
         last_bot_sent_at=None, updated_at=now)
 

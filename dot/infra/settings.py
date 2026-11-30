@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from typing import Any
 
@@ -70,6 +71,7 @@ def parse(raw: Mapping[str, Any] | None) -> Settings:
         trace_sample_rate=_float(cfg.get("trace_sample_rate"), 0.1),
         rng_seed=_opt_int(cfg.get("rng_seed")),
         reply_max_chars=_int(cfg.get("reply_max_chars"), 45, minimum=10),
+        preset_relationships=_presets(cfg.get("preset_relationships")),
     )
 
 
@@ -93,6 +95,34 @@ def check_providers(settings: Settings, resolver: Any) -> None:
     if missing:
         from dot.contracts.errors import ProviderMissing
         raise ProviderMissing("provider 无法解析：" + "、".join(sorted(set(missing))))
+
+
+def _presets(v: Any) -> tuple[tuple[str, float, float], ...]:
+    """preset_relationships：JSON 串 ``{"QQ号": {"intimacy": 0.85, "trust": 0.9}}``。
+
+    配了但解析失败直接拒载（ConfigInvalid）：静默忽略会让「为什么他还是
+    陌生人」变成无从排查的悬案。
+    """
+    raw = str(v or "").strip()
+    if not raw:
+        return ()
+    try:
+        data = json.loads(raw)
+        if not isinstance(data, dict):
+            raise ValueError("顶层必须是 JSON 对象")
+        out: list[tuple[str, float, float]] = []
+        for k, rel in data.items():
+            qq = str(k).strip()
+            if not qq:
+                raise ValueError("QQ 号不能为空")
+            r = dict(rel or {})
+            out.append((qq, float(r.get("intimacy", 0.0)),
+                        float(r.get("trust", 0.3))))
+        return tuple(out)
+    except (ValueError, TypeError) as exc:
+        raise ConfigInvalid(
+            f"preset_relationships 格式错误（{exc}）：应为 "
+            '{"QQ号": {"intimacy": 0.85, "trust": 0.9}}') from exc
 
 
 def _int(v: Any, default: int, minimum: int | None = None) -> int:

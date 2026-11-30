@@ -567,6 +567,10 @@ class Settings:
     # 放在 Settings 而不是只写在 persona 里：卡片落库后改代码不生效，
     # 而「一句话说完」是行为级开关，得能在配置面板直接调。
     reply_max_chars: int = 45
+    # 预设关系：(QQ号, intimacy, trust)。aud_id 包含该 QQ 号时冷启动直接用
+    # 预设关系（否则所有人从 0/0.3 起步，每轮亲密度只涨 0.01，聊几十轮才「熟」）。
+    # 归属 Settings 而非 DB：预设是主人的一次性配置，不是演化状态。
+    preset_relationships: tuple[tuple[str, float, float], ...] = ()
 
 
 def default_settings() -> Settings:

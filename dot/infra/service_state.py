@@ -10,7 +10,14 @@ import logging
 from datetime import datetime
 
 from dot.contracts.errors import CacheUnavailable
-from dot.contracts.types import EvtRow, NewEvent, ReconcileReport, Settings, StateView
+from dot.contracts.types import (
+    EvtRow,
+    NewEvent,
+    ReconcileReport,
+    RelationshipView,
+    Settings,
+    StateView,
+)
 from dot.domain import state as state_domain
 
 
@@ -40,11 +47,24 @@ class StateService:
             self.log.warning("状态缓存不可用：%s", exc)
             return None
 
+    def _initial_for(self, aud_id: str, now: datetime) -> StateView:
+        """冷启动基线：preset_relationships 命中 aud_id（含 QQ 号）则用预设。
+
+        匹配用包含判断而非全等：aud_id 是平台相关串（如
+        ``aiocqhttp:FriendChat:123456``），用户配置里写的只是 QQ 号。
+        """
+        for qq, intimacy, trust in self._cfg.preset_relationships:
+            if qq and qq in aud_id:
+                return state_domain.initial(now, RelationshipView(
+                    intimacy=intimacy, trust=trust,
+                    initiative=0.0, cold_rounds=0))
+        return state_domain.initial(now)
+
     async def _rebuild(self, agent_id: str, aud_id: str,
                        now: datetime) -> StateView:
         events = await self._evt.recent(agent_id, aud_id, limit=200)
         view = state_domain.project(
-            state_domain.initial(now), events, now,
+            self._initial_for(aud_id, now), events, now,
             self._cfg.state, self._cfg.gate)
         await self._write_cache(agent_id, aud_id, view)
         return view
@@ -76,7 +96,7 @@ class StateService:
         cached = await self._read_cache(agent_id, aud_id)
         events = await self._evt.recent(agent_id, aud_id, limit=200)
         recomputed = state_domain.project(
-            state_domain.initial(now), events, now,
+            self._initial_for(aud_id, now), events, now,
             self._cfg.state, self._cfg.gate)
         if cached is None:
             await self._write_cache(agent_id, aud_id, recomputed)

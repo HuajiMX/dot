@@ -10,7 +10,7 @@ from dataclasses import replace
 
 import pytest
 
-from dot.contracts.errors import ProviderMissing
+from dot.contracts.errors import ConfigInvalid, ProviderMissing
 from dot.contracts.types import default_settings
 from dot.infra.settings import check_providers, parse
 
@@ -100,3 +100,35 @@ def test_split_single_message_mode():
 def test_reply_max_chars_default_and_floor():
     assert parse(_raw()).reply_max_chars == 45
     assert parse(_raw(reply_max_chars=1)).reply_max_chars == 10
+
+
+# ---------------------------------------------------------------------------
+# preset_relationships：预设熟人（冷启动直接用高亲密度/信任）
+# ---------------------------------------------------------------------------
+
+
+def test_preset_relationships_blank_is_empty():
+    assert parse(_raw()).preset_relationships == ()
+
+
+def test_preset_relationships_parsed():
+    s = parse(_raw(preset_relationships=
+                   '{"123456": {"intimacy": 0.85, "trust": 0.9}}'))
+    assert s.preset_relationships == (("123456", 0.85, 0.9),)
+
+
+def test_preset_relationships_defaults_per_entry():
+    """条目里没写 trust 时落默认 0.3，intimacy 没写落 0.0。"""
+    s = parse(_raw(preset_relationships='{"234567": {}}'))
+    assert s.preset_relationships == (("234567", 0.0, 0.3),)
+
+
+def test_preset_relationships_bad_json_rejects_startup():
+    """配错直接拒载：静默忽略会让「为什么他还是陌生人」无从排查。"""
+    with pytest.raises(ConfigInvalid):
+        parse(_raw(preset_relationships='{"123456": '))
+
+
+def test_preset_relationships_non_object_rejects_startup():
+    with pytest.raises(ConfigInvalid):
+        parse(_raw(preset_relationships='[1, 2]'))
