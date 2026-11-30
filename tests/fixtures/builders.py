@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 from dot.contracts.enums import AffectLabel, EvtKind, PlanStatus, SessionStage, Tier, TurnKind
 from dot.contracts.types import (
     BehaviorHints,
+    DialogueLine,
     EvtRow,
     Expression,
     InboundMsg,
@@ -92,7 +93,7 @@ def prompt_input(**kw: object) -> PromptInput:
         profile=persona(), expression=Expression("看着说", True, ()),
         relationship=RelationshipView(0.5, 0.5, 0.0, 0),
         behavior=BehaviorHints(60, 1, True, None),
-        hits=(hit(),), recent=(turn(),),
+        hits=(hit(),), recent=(DialogueLine("对方", "在干嘛呢"),),
         instruction=Instruction("自然接话", (), (), ()),
         packed_profile="小林")
     base.update(kw)

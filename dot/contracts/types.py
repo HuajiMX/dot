@@ -307,15 +307,29 @@ class Instruction:
 
 
 @dataclass(frozen=True, slots=True)
+class DialogueLine:
+    """第 6 段的一行：谁说、说了什么。
+
+    必须带角色。早期实现只渲染 ``对方：<text>``，模型看不到自己回过什么，
+    于是每一轮都把历史里最近几条一起重答一遍（回一句「在干嘛」的答案，
+    再回「豆豆是谁」的答案，串成一段胡话）。
+    """
+
+    role: str   # 对方 / 你
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
 class PromptInput:
     profile: PersonaProfile
     expression: Expression
     relationship: RelationshipView
     behavior: BehaviorHints
     hits: tuple[MemoryHit, ...]
-    recent: tuple[Turn, ...]
+    recent: tuple[DialogueLine, ...]   # 第 6 段：历史对话（不含本轮）
     instruction: Instruction
     packed_profile: str  # 身份核压缩版，放第 7 段末尾
+    current: str = ""    # 本轮要回的那句，第 7 段首行单独点出来
 
 
 @dataclass(frozen=True, slots=True)

@@ -16,6 +16,7 @@ from datetime import datetime
 from dot.contracts.enums import EmpathyMode, Tier
 from dot.contracts.types import (
     BehaviorHints,
+    DialogueLine,
     Empathy,
     Expression,
     Instruction,
@@ -138,7 +139,7 @@ def _mark(dropped: list[str], name: str) -> None:
         dropped.append(name)
 
 
-def _render(inp: PromptInput, recent: Sequence[Turn],
+def _render(inp: PromptInput, recent: Sequence[DialogueLine],
             hits: Sequence[MemoryHit], now: datetime | None) -> dict[int, str]:
     return {
         SEC_PLATFORM: _render_platform(inp),
@@ -222,15 +223,26 @@ def _ago(ts: datetime, now: datetime) -> str:
     return f"{days // 30}个月前"
 
 
-def _render_recent(recent: Sequence[Turn]) -> str:
+def _render_recent(recent: Sequence[DialogueLine]) -> str:
+    """第 6 段：历史对话。带角色，且明说「这些已经回过了」。
+
+    缺了这句提示，模型会把最近几条一起当成本轮问题重答一遍——实测就是
+    回一句「在干嘛」的答案、再回「豆豆是谁」的答案，拼成一段胡话。
+    """
     if not recent:
         return EMPTY_TEXT
-    return "\n".join(f"对方：{t.text}" for t in recent)
+    lines = ["（以下是聊过的，已经回过了，不要重复回答）"]
+    lines.extend(f"{d.role}：{d.text}" for d in recent)
+    return "\n".join(lines)
 
 
 def _render_instruction(inp: PromptInput, *, with_examples: bool) -> str:
     ins = inp.instruction
-    lines = [f"本轮目标：{ins.goal}"]
+    lines: list[str] = []
+    if inp.current:
+        lines.append(f"对方刚说：{inp.current}")
+        lines.append("只回这一句；上面那几行是聊过的历史，别再答一遍。")
+    lines.append(f"本轮目标：{ins.goal}")
     if ins.must_not:
         lines.append("这轮不要：" + "、".join(_human_ban(m) for m in ins.must_not))
     if ins.must_include:

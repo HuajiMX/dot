@@ -21,6 +21,7 @@ from dot.contracts.errors import Alert, LeakDetected
 from dot.contracts.ports import Deps
 from dot.contracts.types import (
     ChatMsg,
+    DialogueLine,
     Draft,
     MemoryHit,
     MemoryQuery,
@@ -262,6 +263,35 @@ class ReplyOrchestrator:
         turns = _aggregate(recv)
         return turns[-limit:]
 
+    async def dialogue_lines(self, agent_id: str, aud_id: str, *,
+                             before_seq: int | None = None,
+                             limit: int = RECENT_TURNS,
+                             ) -> tuple[DialogueLine, ...]:
+        """第 6 段的素材：带角色的对话历史（含自己发过的话）。
+
+        必须包含「你」的行：只给对方的消息，模型不知道哪些已经回过了，
+        每轮都会把历史里最近几条一起重答，串成一段胡话。
+
+        ``before_seq`` 用来排除本轮（含本轮之后）的事件——当前这句话由
+        第 7 段单独点出，不能又说它是「历史」。
+        """
+        rows = await self.d.evt.recent(agent_id, aud_id, limit=limit * 6)
+        if before_seq is not None:
+            rows = [r for r in rows if int(r.seq_aud) < before_seq]
+        recv = [r for r in rows if r.kind is EvtKind.RECV and not r.retracted]
+        sent = [r for r in rows if r.kind is EvtKind.SENT and not r.retracted]
+
+        items: list[tuple[int, DialogueLine]] = [
+            (int(t.seq_to), DialogueLine("对方", t.text))
+            for t in _aggregate(recv) if t.text]
+        for r in sent:
+            segs = r.payload.get("segments") or []
+            text = "".join(str(s) for s in segs).strip()
+            if text:
+                items.append((int(r.seq_aud), DialogueLine("你", text)))
+        items.sort(key=lambda x: x[0])
+        return tuple(line for _, line in items[-limit:])
+
     # ---- prompt ----
     async def build_prompt(self, plan: StoredPlan, turn: Turn, state: StateView,
                            affect: UserAffect, profile) -> PromptPack:  # type: ignore[no-untyped-def]
@@ -277,9 +307,10 @@ class ReplyOrchestrator:
         expr = stance.express(await self.d.persona.stance_view(plan.agent_id),
                               await self.d.persona.filter_for(
                                   plan.agent_id, plan.aud_id))
+        dialogue = await self.dialogue_lines(plan.agent_id, plan.aud_id,
+                                             before_seq=turn.seq_from)
         pack = prompt_domain.build(
-            prompt_input(profile, expr, state, emp, kept,
-                         await self.recent_turns(plan.agent_id, plan.aud_id),
+            prompt_input(profile, expr, state, emp, kept, dialogue,
                          affect, turn),
             self.d.cfg.prompt_budget_tokens, self.d.counter, now=now)
         assert_no_leak(pack, kept, plan.aud_id)
@@ -345,7 +376,8 @@ def _turn_of(rows: Sequence, anchor_msg_id: str | None = None) -> Turn:  # type:
 
 
 def prompt_input(profile, expr, state: StateView, emp, hits: Sequence[MemoryHit],  # type: ignore[no-untyped-def]
-                 recent: Sequence[Turn], affect: UserAffect, turn: Turn):  # type: ignore[no-untyped-def]
+                 recent: Sequence[DialogueLine], affect: UserAffect,
+                 turn: Turn):  # type: ignore[no-untyped-def]
     """组装 PromptInput。放在这里而不是 domain，是因为它要把多个领域输出拼一起。"""
     from dot.contracts.types import PromptInput
     return PromptInput(
@@ -355,6 +387,7 @@ def prompt_input(profile, expr, state: StateView, emp, hits: Sequence[MemoryHit]
         hits=tuple(hits), recent=tuple(recent),
         instruction=prompt_domain.instruction_from(emp, affect, turn, expr),
         packed_profile=profile.packed,
+        current=turn.text,
     )
 
 

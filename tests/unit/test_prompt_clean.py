@@ -2,7 +2,13 @@
 import pytest
 
 from dot.contracts.enums import EmpathyMode, Tier
-from dot.contracts.types import Draft, Empathy, Expression, SplitConfig
+from dot.contracts.types import (
+    DialogueLine,
+    Draft,
+    Empathy,
+    Expression,
+    SplitConfig,
+)
 from dot.domain import clean as clean_mod
 from dot.domain import prompt as prompt_mod
 from tests.fixtures.builders import T0, affect, hit, prompt_input, state, style, turn
@@ -52,7 +58,8 @@ class TestPromptStructure:
 class TestPromptTrim:
     # 记忆 30 条 + 10 轮对话，总量约 1250 token（1 字 = 1 token）
     HITS = tuple(hit(i, f"记忆{i}" * 4, score=1 - i * 0.01) for i in range(30))
-    RECENT = tuple(turn(f"第{i}条很长的消息内容占位" * 2) for i in range(10))
+    RECENT = tuple(DialogueLine("对方", f"第{i}条很长的消息内容占位" * 2)
+                   for i in range(10))
     TIGHT = 500
 
     def _inp(self):
@@ -180,3 +187,31 @@ class TestSplit:
         joined = "".join(segs)
         for ch in "今天下雨了没带伞淋一路回来赶紧洗个澡":
             assert ch in joined
+
+
+class TestCurrentTurnIsSeparated:
+    """第 6 段是历史、第 7 段是本轮原话。
+
+    回归：早期实现第 6 段只有 ``对方：<text>`` 且包含本轮消息，第 7 段
+    也不点出本轮说了什么，模型就把最近几条历史一起重答，串成胡话。
+    """
+
+    def test_recent_marks_who_spoke(self):
+        lines = (DialogueLine("对方", "在干嘛"), DialogueLine("你", "在改图"))
+        pack = prompt_mod.build(
+            prompt_input(recent=lines, current="豆豆是谁"), 8000, COUNTER, now=T0)
+        recent = pack.parts[5].text
+        assert "对方：在干嘛" in recent
+        assert "你：在改图" in recent
+        assert "不要重复回答" in recent
+
+    def test_instruction_quotes_current_message(self):
+        pack = prompt_mod.build(
+            prompt_input(current="豆豆是谁"), 8000, COUNTER, now=T0)
+        ins = pack.parts[6].text
+        assert ins.splitlines()[0] == "对方刚说：豆豆是谁"
+        assert "只回这一句" in ins
+
+    def test_no_current_means_no_quote_line(self):
+        pack = prompt_mod.build(prompt_input(), 8000, COUNTER, now=T0)
+        assert "对方刚说" not in pack.parts[6].text

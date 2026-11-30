@@ -189,6 +189,33 @@ class TestRecheck:
         assert b.channel.sent == []
 
 
+class TestDialogueLines:
+    """第 6 段的素材必须带角色、且不含本轮。
+
+    只有对方的消息时，模型不知道哪些已经回过，会把最近几条一起重答。
+    """
+
+    async def test_own_reply_appears_as_you(self):
+        deps, b = fakes.build_fake_deps(reply=LONG_REPLY)
+        c = assemble(deps, "wx:me")
+        await _round(c, deps, "在干嘛")
+        lines = await c.orchestrator.dialogue_lines("wx:me", "wx:u1")
+        roles = [ln.role for ln in lines]
+        assert "对方" in roles and "你" in roles
+        assert any(ln.role == "你" and ln.text.startswith("今天下午开会")
+                   for ln in lines)
+
+    async def test_before_seq_excludes_current_turn(self):
+        deps, b = fakes.build_fake_deps(reply=LONG_REPLY)
+        c = assemble(deps, "wx:me")
+        turn = await c.ingest.accept(fakes.inbound("在干嘛", "m1"))
+        assert turn is not None
+        lines = await c.orchestrator.dialogue_lines(
+            "wx:me", "wx:u1", before_seq=turn.seq_from)
+        assert not any(ln.role == "对方" and ln.text == "在干嘛"
+                       for ln in lines)
+
+
 class TestFailures:
     async def test_generation_timeout_marks_failed(self):
         deps, b = fakes.build_fake_deps(reply=LONG_REPLY)
