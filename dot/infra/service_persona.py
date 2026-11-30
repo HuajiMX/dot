@@ -227,5 +227,5 @@ def _to_profile(card: dict) -> PersonaProfile:
         unfamiliar=tuple(card.get("unfamiliar", ())),
         rules=tuple(card.get("rules", ())),
         style=style,
-        packed="小林，杭州的品牌设计师，养了只猫叫豆豆",
+        packed="小林，杭州的品牌设计师",
     )
