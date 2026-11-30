@@ -131,7 +131,8 @@ def build(inp: PromptInput, budget_tokens: int, counter: TokenCounter,
     return PromptPack(parts=tuple(parts), total_tokens=total,
                       dropped=tuple(dropped),
                       memory_ids=tuple(h.id for h in hits),
-                      memories=tuple(hits))
+                      memories=tuple(hits),
+                      current=inp.current)
 
 
 def _mark(dropped: list[str], name: str) -> None:
@@ -240,8 +241,8 @@ def _render_instruction(inp: PromptInput, *, with_examples: bool) -> str:
     ins = inp.instruction
     lines: list[str] = []
     if inp.current:
-        lines.append(f"对方刚说：{inp.current}")
-        lines.append("只回这一句；上面那几行是聊过的历史，别再答一遍。")
+        # 原话拼在 user 消息末尾（见 _to_messages），这里只留指路的一句
+        lines.append("只回最后那一句；上面几行是聊过的，别再答一遍。")
     lines.append(f"本轮目标：{ins.goal}")
     if ins.must_not:
         lines.append("这轮不要：" + "、".join(_human_ban(m) for m in ins.must_not))
@@ -271,16 +272,25 @@ def _human_ban(code: str) -> str:
     return _BAN_HUMAN.get(code, code)
 
 
-def behavior_from(emp: Empathy, state: StateView) -> BehaviorHints:
-    """第 4 段：只写行为约束，不写情绪描述（设计 9.1）。"""
+def behavior_from(emp: Empathy, state: StateView,
+                  max_chars: int | None = None) -> BehaviorHints:
+    """第 4 段：只写行为约束，不写情绪描述（设计 9.1）。
+
+    ``max_chars`` 是人设的字数上限：情绪模块可能给「这条最多 60 字」，
+    而平台规则写的是 45 字，两处冲突时模型按大的写，最后被清洗截成
+    半句话。所以这里取小。
+    """
     pace = None
     if state.relationship.cold_rounds > 0:
         pace = "话短一点"
     elif state.peer_msg_count < COLD_START_OBSERVE:
         pace = "话短一点，别主动开玩笑"
     low = emp.mode in (EmpathyMode.LISTEN, EmpathyMode.COMFORT)
+    max_words = emp.max_words
+    if max_words and max_chars:
+        max_words = min(max_words, max_chars)
     return BehaviorHints(
-        max_words=emp.max_words,
+        max_words=max_words,
         min_words=1,
         emoji_allowed=not low and state.relationship.cold_rounds == 0,
         pace_hint=pace,

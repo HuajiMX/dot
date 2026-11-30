@@ -112,12 +112,19 @@ class Generator:
 
 
 def _to_messages(pack: PromptPack) -> list[ChatMsg]:
-    """七段 → system + user。第 6 段（最近对话）作 user，其余作 system。"""
+    """七段 → system + user。
+
+    第 6 段（历史对话）作 user，本轮原话拼在它后面——模型对最后出现的
+    内容反应最强，把原话只放在 system 里，它仍会去回答历史的最新一句。
+    """
     by_idx = {p.idx: p for p in pack.parts}
     system = "\n\n".join(
         by_idx[i].text for i in range(1, 10)
         if i in by_idx and i != 6)
     user = by_idx[6].text if 6 in by_idx else ""
+    if pack.current:
+        user = f"{user}\n\n对方刚说：{pack.current}" if user else \
+            f"对方刚说：{pack.current}"
     return [ChatMsg(role="system", content=system),
             ChatMsg(role="user", content=user)]
 
@@ -383,7 +390,8 @@ def prompt_input(profile, expr, state: StateView, emp, hits: Sequence[MemoryHit]
     return PromptInput(
         profile=profile, expression=expr,
         relationship=state.relationship,
-        behavior=prompt_domain.behavior_from(emp, state),
+        behavior=prompt_domain.behavior_from(
+            emp, state, profile.style.max_reply_chars),
         hits=tuple(hits), recent=tuple(recent),
         instruction=prompt_domain.instruction_from(emp, affect, turn, expr),
         packed_profile=profile.packed,

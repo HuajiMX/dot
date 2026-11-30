@@ -347,6 +347,9 @@ class PromptPack:
     dropped: tuple[str, ...]     # 裁掉了什么，进 trace
     memory_ids: tuple[int, ...]  # 用了哪几条记忆，出口校验与 trace 都要
     memories: tuple[MemoryHit, ...] = ()  # 对应 hits，trace 记档位分布用
+    # 本轮要回的那句。要拼在 user 消息的最后一行——语言模型天然对最后
+    # 出现的指令反应最强，只写进 system 里它仍会去回答历史里最新的一句。
+    current: str = ""
 
 
 class TokenCounter(Protocol):

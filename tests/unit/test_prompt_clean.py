@@ -205,13 +205,39 @@ class TestCurrentTurnIsSeparated:
         assert "你：在改图" in recent
         assert "不要重复回答" in recent
 
-    def test_instruction_quotes_current_message(self):
+    def test_instruction_points_at_last_line(self):
         pack = prompt_mod.build(
             prompt_input(current="豆豆是谁"), 8000, COUNTER, now=T0)
         ins = pack.parts[6].text
-        assert ins.splitlines()[0] == "对方刚说：豆豆是谁"
-        assert "只回这一句" in ins
+        assert "只回最后那一句" in ins
+        assert pack.current == "豆豆是谁"
 
-    def test_no_current_means_no_quote_line(self):
+    def test_no_current_means_no_hint(self):
         pack = prompt_mod.build(prompt_input(), 8000, COUNTER, now=T0)
-        assert "对方刚说" not in pack.parts[6].text
+        assert "只回最后那一句" not in pack.parts[6].text
+
+
+def test_current_turn_lands_at_end_of_user_message():
+    """本轮原话必须出现在 user 的最后一行。
+
+    只放进 system 里，模型最后读到的仍是历史里最新的一句，会答非所问。
+    """
+    from dot.pipeline.reply import _to_messages
+
+    pack = prompt_mod.build(prompt_input(current="豆豆是谁"), 8000, COUNTER, now=T0)
+    msgs = _to_messages(pack)
+    assert "对方刚说" not in msgs[0].content
+    assert msgs[1].content.rstrip().endswith("对方刚说：豆豆是谁")
+
+
+def test_word_cap_never_exceeds_reply_cap():
+    """情绪段给的字数不能超过人设上限，否则模型按大的写、被截成半句。"""
+    emp = Empathy(mode=EmpathyMode.LISTEN, max_words=60, must_not=())
+    hints = prompt_mod.behavior_from(emp, state(), max_chars=45)
+    assert hints.max_words == 45
+
+
+def test_word_cap_keeps_smaller_empathy_value():
+    emp = Empathy(mode=EmpathyMode.LISTEN, max_words=12, must_not=())
+    hints = prompt_mod.behavior_from(emp, state(), max_chars=45)
+    assert hints.max_words == 12
