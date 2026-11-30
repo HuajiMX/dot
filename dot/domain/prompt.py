@@ -132,7 +132,8 @@ def build(inp: PromptInput, budget_tokens: int, counter: TokenCounter,
                       dropped=tuple(dropped),
                       memory_ids=tuple(h.id for h in hits),
                       memories=tuple(hits),
-                      current=inp.current)
+                      current=inp.current,
+                      dialogue=tuple(inp.recent))
 
 
 def _mark(dropped: list[str], name: str) -> None:
@@ -225,24 +226,18 @@ def _ago(ts: datetime, now: datetime) -> str:
 
 
 def _render_recent(recent: Sequence[DialogueLine]) -> str:
-    """第 6 段：历史对话。带角色，且明说「这些已经回过了」。
-
-    缺了这句提示，模型会把最近几条一起当成本轮问题重答一遍——实测就是
-    回一句「在干嘛」的答案、再回「豆豆是谁」的答案，拼成一段胡话。
-    """
+    """第 6 段渲染。只用于 token 预算与 trace（消息结构见 _to_messages）。"""
     if not recent:
         return EMPTY_TEXT
-    lines = ["（以下是聊过的，已经回过了，不要重复回答）"]
-    lines.extend(f"{d.role}：{d.text}" for d in recent)
-    return "\n".join(lines)
+    return "\n".join(f"{d.role}：{d.text}" for d in recent)
 
 
 def _render_instruction(inp: PromptInput, *, with_examples: bool) -> str:
     ins = inp.instruction
     lines: list[str] = []
     if inp.current:
-        # 原话拼在 user 消息末尾（见 _to_messages），这里只留指路的一句
-        lines.append("只回最后那一句；上面几行是聊过的，别再答一遍。")
+        # 本轮原话是最后一条 user 消息（见 _to_messages），这里只留指路
+        lines.append("只回最后那条消息；更早的轮次都已经回过了。")
     lines.append(f"本轮目标：{ins.goal}")
     if ins.must_not:
         lines.append("这轮不要：" + "、".join(_human_ban(m) for m in ins.must_not))

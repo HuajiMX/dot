@@ -10,13 +10,18 @@ import pytest
 
 from dot.contracts.enums import Action, EvtKind, PlanStatus
 from dot.contracts.errors import LeakDetected
-from dot.contracts.types import RawHit
+from dot.contracts.types import RawHit, SplitConfig
+from dot.domain import clean as clean_domain
 from dot.domain import delay as delay_domain
 from dot.domain import gate
 from dot.pipeline.reply import assert_no_leak
 from dot.runtime.bootstrap import assemble
 from tests.fixtures import fakes
-from tests.fixtures.builders import T0
+from tests.fixtures.builders import T0, persona
+
+
+def persona_style():
+    return persona().style
 
 LONG_REPLY = "今天下午开会开到六点，回来路上买了点菜，晚上想早点睡"
 
@@ -56,12 +61,26 @@ class TestSingleRound:
         assert len(sent) == 1
         assert sent[0].payload["plan_id"] == pid
 
-    async def test_first_segment_is_short(self):
+    async def test_segments_follow_clause_boundaries(self):
+        """分条只在句末/逗号处切，绝不把句子从中间切开。
+
+        回归案例（真机日志）：first_max=15 时把「今晚得弄完」切成了
+        「…不肯走今晚」+「得弄完」——字数硬切把词切开了。
+        """
         deps, b = fakes.build_fake_deps(reply=LONG_REPLY)
         c = assemble(deps, "wx:me")
         await _round(c, deps)
-        first = b.channel.sent[0][1]
-        assert 8 <= len(first) <= 15
+        sent = [t for _aud, t in b.channel.sent]
+        assert 1 < len(sent) <= 3
+        # 除最后一段（保留原文结尾，clean 会删句号）外，每段在标点处封口
+        assert all(s and s[-1] in "，。！？～…" for s in sent[:-1])
+        assert "".join(sent).startswith(LONG_REPLY)
+
+        hard_case = "在改图，豆豆趴键盘上不肯走，今晚得弄完"
+        segs = clean_domain.split(hard_case, persona_style(), SplitConfig())
+        assert "".join(segs) == hard_case            # 不丢字
+        for sg in segs[:-1]:                          # 切分点必在边界
+            assert sg[-1] in "，。"
 
     async def test_wait_follows_delay_plan(self):
         deps, b = fakes.build_fake_deps(reply=LONG_REPLY)

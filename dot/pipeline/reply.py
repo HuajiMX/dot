@@ -112,21 +112,31 @@ class Generator:
 
 
 def _to_messages(pack: PromptPack) -> list[ChatMsg]:
-    """七段 → system + user。
+    """七段 → system + 多轮对话。
 
-    第 6 段（历史对话）作 user，本轮原话拼在它后面——模型对最后出现的
-    内容反应最强，把原话只放在 system 里，它仍会去回答历史的最新一句。
+    历史必须展开成 user/assistant 交替的真实消息轮次，最后一轮 user 是
+    本轮原话。把历史压成一条 user 文本时，模型分不清「聊过的」和「待
+    回答的」，每轮都把历史逐条重答再拼成一段——deepseek 必现，strong
+    模型也只能靠猜。
+
+    第 6 段渲染文本只用于 token 预算和 trace，不进 messages。
     """
     by_idx = {p.idx: p for p in pack.parts}
     system = "\n\n".join(
         by_idx[i].text for i in range(1, 10)
         if i in by_idx and i != 6)
-    user = by_idx[6].text if 6 in by_idx else ""
+    msgs = [ChatMsg(role="system", content=system)]
+    for ln in pack.dialogue:
+        msgs.append(ChatMsg(
+            role="assistant" if ln.role == "你" else "user",
+            content=ln.text))
     if pack.current:
-        user = f"{user}\n\n对方刚说：{pack.current}" if user else \
-            f"对方刚说：{pack.current}"
-    return [ChatMsg(role="system", content=system),
-            ChatMsg(role="user", content=user)]
+        msgs.append(ChatMsg(role="user", content=pack.current))
+    elif not pack.dialogue:
+        # 没有结构化历史也没有本轮原话（理论上不该发生）：退回单 user
+        msgs.append(ChatMsg(role="user",
+                            content=by_idx.get(6).text if 6 in by_idx else ""))
+    return msgs
 
 
 class ReplyOrchestrator:

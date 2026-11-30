@@ -85,17 +85,16 @@ def _raw(**over: object) -> dict:
     return {**base, **over}
 
 
-def test_split_defaults_to_one_message():
-    """默认不分条：真人闲聊不按字数把一句话拆成几条发。"""
+def test_split_defaults_are_semantic():
+    """默认最多 3 条、单条软上限 22 字：分条按句切，不按字数硬切。"""
     s = parse(_raw())
-    assert s.split.max_segments == 1
-    assert s.split.first_max == 40
-
-
-def test_split_can_be_turned_back_on():
-    s = parse(_raw(split={"max_segments": 3, "first_max": 15}))
     assert s.split.max_segments == 3
-    assert s.split.first_max == 15
+    assert s.split.first_max == 22
+
+
+def test_split_single_message_mode():
+    s = parse(_raw(split={"max_segments": 1}))
+    assert s.split.max_segments == 1
 
 
 def test_reply_max_chars_default_and_floor():

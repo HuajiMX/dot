@@ -350,6 +350,10 @@ class PromptPack:
     # 本轮要回的那句。要拼在 user 消息的最后一行——语言模型天然对最后
     # 出现的指令反应最强，只写进 system 里它仍会去回答历史里最新的一句。
     current: str = ""
+    # 结构化对话历史。发给模型必须展开成 user/assistant 交替的多轮
+    # messages：把历史压成一条 user 文本，模型分不清「聊过的」和「待
+    # 回答的」，会每轮把历史逐条重答再拼成一段（实测 deepseek 必现）。
+    dialogue: tuple[DialogueLine, ...] = ()
 
 
 class TokenCounter(Protocol):
@@ -511,15 +515,15 @@ class TierCut:
 
 @dataclass(frozen=True, slots=True)
 class SplitConfig:
-    """分条发送。默认值是设计里的三段分条。
+    """分条发送：按句切、短句并条，绝不把一个词从中间切开。
 
-    生产默认由 ``settings.parse`` 给成单条（``max_segments=1``）：真人闲聊
-    不按字数切块，把一句完整的话拆几条发观感很差。想恢复三段分条，
-    在插件配置里把 ``split.max_segments`` 调大、``split.first_max`` 调回 15。
+    ``first_max`` 是**单条消息**的软上限（再加一句超了就封口发下一条），
+    不是硬切点；单句超长只在逗号处断。``first_min`` 在当前实现里不参与
+    （并条自然避免碎条），字段保留以兼容旧配置。
     """
 
     first_min: int = 8
-    first_max: int = 15
+    first_max: int = 22
     max_segments: int = 3
     gap_min_ms: int = 1000
     gap_max_ms: int = 2000

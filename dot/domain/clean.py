@@ -122,34 +122,51 @@ _CLAUSE_END = "，,、；;"
 
 
 def split(text: str, style: StyleProfile, cfg: SplitConfig) -> tuple[str, ...]:
-    """分段（设计 3.3）：首句 8~15 字先出，剩余按标点切，最多 3 段。
+    """把回复拆成几条消息（设计 3.3）。
 
-    只有一段时返回单元素元组；空文本返回空元组（调用方按失败处理）。
-    函数保证 ``"".join(split(...))`` 与入参只差首尾空白，不丢字。
+    边界规则（按实测反馈定，顺序即优先级）：
+    1. 先按**句末标点**（。！？～…\\n）切出完整句——一条消息永远是
+       完整句子，绝不把一个词从中间切开；
+    2. 短句**累加并条**：再加一句不超过 ``first_max`` 就并进当前条；
+    3. 单句超过 ``first_max`` 时在逗号处断（也是语义边界），仍不断词；
+    4. 条数超过 ``max_segments`` 时，多出来的句子并进最后一条，不丢字。
+
+    ``first_min`` 在此实现里不再参与（并条自然保证不会全是单字碎条），
+    字段保留以兼容旧配置。
+
+    空文本返回空元组（调用方按失败处理）。
     """
     text = text.strip()
     if not text:
         return ()
-
-    sentences = _cut_keep(text, _SENT_END)
-    if not sentences:
-        return (text,)
     if cfg.max_segments <= 1:
         return (text,)
 
-    first, used, leftover = _take_first(sentences, cfg)
-    rest = ([leftover] if leftover.strip() else []) + list(sentences[used:])
-    if not rest:
-        return (first,)
+    pieces: list[str] = []
+    for sent in _cut_keep(text, _SENT_END):
+        if len(sent) <= cfg.first_max:
+            pieces.append(sent)
+        else:  # 长句：按逗号再切，凑短
+            pieces.extend(_cut_keep(sent, _CLAUSE_END))
+    if not pieces:
+        pieces = [text]
 
-    # 剩余部分：超长句先按逗号切，再均分到 max_segments - 1 段
-    rest = _soft_split(rest, cfg.first_max)
-    segments = [first]
-    for c in _split_evenly(rest, cfg.max_segments - 1):
-        c = c.strip()
-        if c:
-            segments.append(c)
-    return tuple(segments)
+    segs: list[str] = []
+    buf = ""
+    for p in pieces:
+        if not buf:
+            buf = p
+        elif len(buf) + len(p) <= cfg.first_max:
+            buf += p
+        else:
+            segs.append(buf)
+            buf = p
+    if buf:
+        segs.append(buf)
+
+    while len(segs) > cfg.max_segments:
+        segs[-2:] = [segs[-2] + segs[-1]]
+    return tuple(segs)
 
 
 def _cut_keep(text: str, seps: str) -> list[str]:
@@ -166,73 +183,3 @@ def _cut_keep(text: str, seps: str) -> list[str]:
     return [s for s in out if s.strip()]
 
 
-def _break_long(s: str, limit: int, floor: int) -> tuple[str, str]:
-    """把超长句切成 (头, 尾)。优先在 floor~limit 字之间的逗号处断，不断词。"""
-    limit = max(limit, floor, 1)
-    head = s[:limit]
-    for i in range(len(head) - 1, floor - 2, -1):
-        if i >= 0 and head[i] in _CLAUSE_END:
-            cut = i + 1
-            return head[:cut], s[cut:]
-    return head, s[limit:]
-
-
-def _take_first(
-    sentences: Sequence[str], cfg: SplitConfig
-) -> tuple[str, int, str]:
-    """首段：凑到 first_min 字，不超过 first_max 字。
-
-    返回 (首段, 消费句数, 被切开那段的剩余)。剩余要还给后续分段，
-    否则长句会被截断丢字。
-    """
-    buf = ""
-    for i, s in enumerate(sentences):
-        if not buf:
-            if len(s) >= cfg.first_max:
-                head, tail = _break_long(s, cfg.first_max, cfg.first_min)
-                return head, i + 1, tail
-            buf = s
-            if len(buf) >= cfg.first_min:
-                return buf, i + 1, ""
-            continue
-        if len(buf) + len(s) <= cfg.first_max:
-            buf += s
-            if len(buf) >= cfg.first_min:
-                return buf, i + 1, ""
-            continue
-        if len(buf) >= cfg.first_min:
-            # 这句放不下，整句留给后面的段
-            return buf, i, ""
-        # 头段还不够短，但这句放不下：切一句补足
-        head, tail = _break_long(s, cfg.first_max - len(buf), 1)
-        return buf + head, i + 1, tail
-    return buf or sentences[0], len(sentences), ""
-
-
-def _soft_split(sentences: Sequence[str], threshold: int) -> list[str]:
-    """超长句按逗号再切短，让后续段落更像人手打出来的。"""
-    out: list[str] = []
-    for s in sentences:
-        if len(s) <= threshold:
-            out.append(s)
-            continue
-        out.extend(_cut_keep(s, _CLAUSE_END))
-    return out or list(sentences)
-
-
-def _split_evenly(sentences: Sequence[str], slots: int) -> list[str]:
-    """把剩余句子按字数尽量均分到 slots 段。"""
-    if slots <= 1:
-        return ["".join(sentences)]
-    total = sum(len(s) for s in sentences)
-    target = max(total / slots, 1)
-    out: list[str] = []
-    buf = ""
-    for s in sentences:
-        buf += s
-        if len(buf) >= target and len(out) < slots - 1:
-            out.append(buf)
-            buf = ""
-    if buf:
-        out.append(buf)
-    return out

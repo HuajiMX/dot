@@ -211,7 +211,7 @@
   },
   "split": {
     "type": "object",
-    "description": "分段参数（默认一条发完；想恢复多段连发把 max_segments 调大、first_max 调小）",
+    "description": "分段参数（按句切、短句并条，不把词切碎）",
     "default": {},
     "items": {
       "first_min": {
@@ -220,12 +220,13 @@
       },
       "first_max": {
         "type": "int",
-        "default": 40
+        "default": 22,
+        "description": "单条消息软上限：再加一句超了就另起一条。分条只按句末/逗号切，不按字数硬切"
       },
       "max_segments": {
         "type": "int",
-        "default": 1,
-        "description": "最多发几条。1 = 一条发完（默认）；3 = 设计里的三段分条"
+        "default": 3,
+        "description": "最多发几条（默认 3；1 = 一条发完）"
       },
       "gap_min_ms": {
         "type": "int",

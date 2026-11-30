@@ -164,10 +164,14 @@ class TestPickBest:
 
 
 class TestSplit:
-    def test_first_segment_within_range(self):
+    def test_segments_are_whole_sentences(self):
+        """一条消息是完整句子，绝不把句子或词从中间切开。"""
         text = "今天下午开会开到六点。回来路上买了点菜。晚上想早点睡。"
         segs = clean_mod.split(text, style(), SplitConfig())
-        assert 8 <= len(segs[0]) <= 15
+        assert 1 < len(segs) <= 3
+        assert segs[0].endswith("。")           # 句末封口，不是字数封口
+        assert all(len(sg) <= 22 + 8 for sg in segs)  # 单句超限时并条，宽限一段句长
+        assert "".join(segs) == text
 
     def test_max_segments(self):
         text = "。".join([f"这是第{i}句话" for i in range(20)]) + "。"
@@ -203,31 +207,36 @@ class TestCurrentTurnIsSeparated:
         recent = pack.parts[5].text
         assert "对方：在干嘛" in recent
         assert "你：在改图" in recent
-        assert "不要重复回答" in recent
+        assert pack.dialogue == lines
 
     def test_instruction_points_at_last_line(self):
         pack = prompt_mod.build(
             prompt_input(current="豆豆是谁"), 8000, COUNTER, now=T0)
         ins = pack.parts[6].text
-        assert "只回最后那一句" in ins
+        assert "只回最后那条消息" in ins
         assert pack.current == "豆豆是谁"
 
     def test_no_current_means_no_hint(self):
         pack = prompt_mod.build(prompt_input(), 8000, COUNTER, now=T0)
-        assert "只回最后那一句" not in pack.parts[6].text
+        assert "只回最后那条消息" not in pack.parts[6].text
 
 
-def test_current_turn_lands_at_end_of_user_message():
-    """本轮原话必须出现在 user 的最后一行。
+def test_history_expands_to_real_turns():
+    """历史必须展开成 user/assistant 交替的消息轮次，最后一条 user 是本轮。
 
-    只放进 system 里，模型最后读到的仍是历史里最新的一句，会答非所问。
+    历史压成一条 user 文本时，模型分不清「聊过的」和「待回答的」，
+    每轮把历史逐条重答拼成一段（deepseek 实测必现）。
     """
     from dot.pipeline.reply import _to_messages
 
-    pack = prompt_mod.build(prompt_input(current="豆豆是谁"), 8000, COUNTER, now=T0)
+    recent = (DialogueLine("对方", "在干嘛"), DialogueLine("你", "在改图"),
+              DialogueLine("对方", "豆豆是谁"))
+    pack = prompt_mod.build(prompt_input(recent=recent, current="睡不着"),
+                            8000, COUNTER, now=T0)
     msgs = _to_messages(pack)
-    assert "对方刚说" not in msgs[0].content
-    assert msgs[1].content.rstrip().endswith("对方刚说：豆豆是谁")
+    assert [m.role for m in msgs] == ["system", "user", "assistant", "user", "user"]
+    assert msgs[-1].content == "睡不着"
+    assert msgs[1].content == "在干嘛"
 
 
 def test_word_cap_never_exceeds_reply_cap():

@@ -173,8 +173,8 @@ def _split(raw: Any) -> SplitConfig:
     m = _sub(raw, "split")
     return SplitConfig(
         first_min=_int(m.get("first_min"), 8, minimum=1),
-        first_max=_int(m.get("first_max"), 40, minimum=4),
-        max_segments=_int(m.get("max_segments"), 1, minimum=1),
+        first_max=_int(m.get("first_max"), 22, minimum=6),
+        max_segments=_int(m.get("max_segments"), 3, minimum=1),
         gap_min_ms=_int(m.get("gap_min_ms"), 1000, minimum=0),
         gap_max_ms=_int(m.get("gap_max_ms"), 2000, minimum=0),
     )
