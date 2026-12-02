@@ -216,7 +216,7 @@
   },
   "split": {
     "type": "object",
-    "description": "分段参数（按句切、短句并条，不把词切碎）",
+    "description": "分条兜底参数（模型用换行分条；这里只管句子切分与条数上限，不按字数剁逗号链）",
     "default": {},
     "items": {
       "first_min": {
@@ -226,7 +226,7 @@
       "first_max": {
         "type": "int",
         "default": 22,
-        "description": "单条消息软上限：再加一句超了就另起一条。分条只按句末/逗号切，不按字数硬切"
+        "description": "单条软上限：并句时再加一句超了就另起一条。逗号链不会被按字数切开，只有完整句才切"
       },
       "max_segments": {
         "type": "int",

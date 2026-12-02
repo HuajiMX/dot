@@ -76,10 +76,15 @@ def clean_report(raw: str, style: StyleProfile) -> tuple[str, tuple[str, ...]]:
 
     text = _EMOJI_SPACE.sub(" ", text).strip()
 
-    if len(text) > style.max_reply_chars:
-        cut = _cut_at_boundary(text, style.max_reply_chars)
-        text = cut
+    # 按行截断：换行是模型自己分的消息边界，整段截会把后面几行
+    # 整个截没；每行单独按上限截
+    lines = text.split("\n")
+    if any(len(ln) > style.max_reply_chars for ln in lines):
+        lines = [ln if len(ln) <= style.max_reply_chars
+                 else _cut_at_boundary(ln, style.max_reply_chars)
+                 for ln in lines]
         rules.append("truncate")
+    text = "\n".join(lines)
 
     return text, tuple(rules)
 
@@ -116,23 +121,26 @@ def pick_best(drafts: Sequence[Draft], style: StyleProfile) -> Draft:
     return max(drafts, key=rank)
 
 
-_SENT_END = "。！？!?～~…\n"
-# 分句边界（长句再切用）。顿号也计入，真人打字本来就一段一顿。
-_CLAUSE_END = "，,、；;"
+_SENT_END = "。！？!?～~…"
+# 行尾顿逗：真人分条发时不会把「，」留在一句话末尾
+_TRAILING = "，,、；;"
 
 
 def split(text: str, style: StyleProfile, cfg: SplitConfig) -> tuple[str, ...]:
     """把回复拆成几条消息（设计 3.3）。
 
-    边界规则（按实测反馈定，顺序即优先级）：
-    1. 先按**句末标点**（。！？～…\\n）切出完整句——一条消息永远是
-       完整句子，绝不把一个词从中间切开；
-    2. 短句**累加并条**：再加一句不超过 ``first_max`` 就并进当前条；
-    3. 单句超过 ``first_max`` 时在逗号处断（也是语义边界），仍不断词；
-    4. 条数超过 ``max_segments`` 时，多出来的句子并进最后一条，不丢字。
+    分条的**第一决定权在模型**：prompt 教它「想分几条就每条一行
+    （换行分隔）」，这里的换行就是消息边界。代码只做兜底：
 
-    ``first_min`` 在此实现里不再参与（并条自然保证不会全是单字碎条），
-    字段保留以兼容旧配置。
+    1. 模型没换行的单行 = 它想说一条，**不按字数剁**——逗号链
+       「没干嘛，刚下班，加了会班」是一条消息，不是三条；
+    2. 单行里多个完整句（！？～…收尾）可以按句切成几条，
+       短句并条到 ``first_max``；这是语义边界，不是字数边界；
+    3. 行尾顿逗（，、；）剥掉：真人不会把逗号留在句尾当一条发；
+    4. 条数超过 ``max_segments`` 时并进最后一条，不丢字。
+
+    回归案例（真机 11-30）：「…能不加的班还是加了，/烦肚子疼就喝点热水吧」
+    ——旧版对 23~45 字的逗号链按逗号硬切还留尾逗号，正是要消灭的行为。
 
     空文本返回空元组（调用方按失败处理）。
     """
@@ -140,17 +148,22 @@ def split(text: str, style: StyleProfile, cfg: SplitConfig) -> tuple[str, ...]:
     if not text:
         return ()
     if cfg.max_segments <= 1:
-        return (text,)
+        # 单条模式：模型强行换行也压成一条
+        return ("".join(text.split("\n")).strip(),)
 
-    pieces: list[str] = []
-    for sent in _cut_keep(text, _SENT_END):
-        if len(sent) <= cfg.first_max:
-            pieces.append(sent)
-        else:  # 长句：按逗号再切，凑短
-            pieces.extend(_cut_keep(sent, _CLAUSE_END))
-    if not pieces:
-        pieces = [text]
+    lines = [ln.strip() for ln in text.split("\n") if ln.strip()]
+    segs: list[str] = []
+    for ln in lines:
+        segs.extend(_merge_sentences(ln, cfg))
 
+    while len(segs) > cfg.max_segments:
+        segs[-2:] = [segs[-2] + segs[-1]]
+    return tuple(s.rstrip(_TRAILING) for s in segs if s.strip())
+
+
+def _merge_sentences(line: str, cfg: SplitConfig) -> list[str]:
+    """一行内部按句末标点切条并并条。没句末标点就整行一条（不剁逗号）。"""
+    pieces = _cut_keep(line, _SENT_END)
     segs: list[str] = []
     buf = ""
     for p in pieces:
@@ -163,10 +176,7 @@ def split(text: str, style: StyleProfile, cfg: SplitConfig) -> tuple[str, ...]:
             buf = p
     if buf:
         segs.append(buf)
-
-    while len(segs) > cfg.max_segments:
-        segs[-2:] = [segs[-2] + segs[-1]]
-    return tuple(segs)
+    return segs or [line]
 
 
 def _cut_keep(text: str, seps: str) -> list[str]:

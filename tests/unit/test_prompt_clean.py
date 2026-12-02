@@ -192,6 +192,46 @@ class TestSplit:
         for ch in "今天下雨了没带伞淋一路回来赶紧洗个澡":
             assert ch in joined
 
+    def test_comma_chain_is_one_message(self):
+        """回归（真机 11-30）：逗号链不按字数剁。
+
+        「没干嘛，刚下班能不加的班还是加了，烦肚子疼就喝点热水吧」
+        被旧版剁成两条，第一条还挂着尾逗号。新语义：模型没换行
+        就是想说一条，整链一条发。
+        """
+        text = "没干嘛，刚下班能不加的班还是加了，烦肚子疼就喝点热水吧"
+        segs = clean_mod.split(text, style(), SplitConfig())
+        assert segs == (text,)
+
+    def test_model_newlines_drive_segments(self):
+        """模型换行 = 消息边界：一行一条，不做二次加工。"""
+        segs = clean_mod.split("在干嘛\n刚下班，加了会班\n累死了",
+                               style(), SplitConfig())
+        assert segs == ("在干嘛", "刚下班，加了会班", "累死了")
+
+    def test_newline_segment_trailing_comma_stripped(self):
+        """分条末尾不留顿逗：真人不会把「，」挂在句尾当一条发。"""
+        segs = clean_mod.split("刚下班，\n好累", style(), SplitConfig())
+        assert segs == ("刚下班", "好累")
+
+    def test_newline_segments_capped_and_merged(self):
+        """超过 max_segments 并进最后一条，不丢字。"""
+        text = "\n".join(f"第{i}条" for i in range(6))
+        segs = clean_mod.split(text, style(), SplitConfig(max_segments=3))
+        assert len(segs) == 3
+        assert "".join(segs) == text.replace("\n", "")
+
+    def test_single_message_mode_flattens_newlines(self):
+        segs = clean_mod.split("在干嘛\n刚下班", style(),
+                               SplitConfig(max_segments=1))
+        assert segs == ("在干嘛刚下班",)
+
+    def test_long_line_without_sentence_end_not_chopped(self):
+        """无句末标点的长逗号链也不剁：宁可一条长，不切语义。"""
+        text = "，".join(f"第{i}件事有点烦" for i in range(8))
+        segs = clean_mod.split(text, style(), SplitConfig())
+        assert segs == (text,)
+
 
 class TestCurrentTurnIsSeparated:
     """第 6 段是历史、第 7 段是本轮原话。

@@ -61,25 +61,31 @@ class TestSingleRound:
         assert len(sent) == 1
         assert sent[0].payload["plan_id"] == pid
 
-    async def test_segments_follow_clause_boundaries(self):
-        """分条只在句末/逗号处切，绝不把句子从中间切开。
+    async def test_segments_follow_semantic_boundaries(self):
+        """分条语义（2026-11-30 真机反馈重设计）：
 
-        回归案例（真机日志）：first_max=15 时把「今晚得弄完」切成了
-        「…不肯走今晚」+「得弄完」——字数硬切把词切开了。
+        - 模型没换行、没有句末标点（逗号链）→ 整条一条发，不按字数剁；
+        - 模型换行 = 消息边界，一行一条；
+        - 兜底切分只发生在句末标点处。
         """
-        deps, b = fakes.build_fake_deps(reply=LONG_REPLY)
+        # 回归案例：旧版把这条剁成两条、第一条挂着尾逗号
+        comma_chain = "没干嘛，刚下班能不加的班还是加了，烦肚子疼就喝点热水吧"
+        segs = clean_domain.split(comma_chain, persona_style(), SplitConfig())
+        assert segs == (comma_chain,)             # 一条发完
+
+        # 模型换行分条：一行一条，原样发
+        deps, b = fakes.build_fake_deps(
+            reply="在干嘛\n刚下班，加了会班\n累死了")
         c = assemble(deps, "wx:me")
         await _round(c, deps)
         sent = [t for _aud, t in b.channel.sent]
-        assert 1 < len(sent) <= 3
-        # 除最后一段（保留原文结尾，clean 会删句号）外，每段在标点处封口
-        assert all(s and s[-1] in "，。！？～…" for s in sent[:-1])
-        assert "".join(sent).startswith(LONG_REPLY)
+        assert sent == ["在干嘛", "刚下班，加了会班", "累死了"]
 
-        hard_case = "在改图，豆豆趴键盘上不肯走，今晚得弄完"
+        # 句末标点兜底：切分点必在句末，不把词切开
+        hard_case = "在改图，豆豆趴键盘上不肯走。今晚得弄完。"
         segs = clean_domain.split(hard_case, persona_style(), SplitConfig())
         assert "".join(segs) == hard_case            # 不丢字
-        for sg in segs[:-1]:                          # 切分点必在边界
+        for sg in segs[:-1]:                          # 切分点必在句末
             assert sg[-1] in "，。"
 
     async def test_wait_follows_delay_plan(self):
@@ -268,7 +274,9 @@ class TestFailures:
         assert plan is not None and plan.status is PlanStatus.FAILED
 
     async def test_later_segment_failure_keeps_sent(self):
-        deps, b = fakes.build_fake_deps(reply=LONG_REPLY)
+        # 换行分条出三段，第二段失败：主状态保持 SENT
+        deps, b = fakes.build_fake_deps(
+            reply="在干嘛呢\n刚下班加了会班\n累死了")
         b.channel.fail_at = {1}
         c = assemble(deps, "wx:me")
         res, pid, _ = await _round(c, deps)

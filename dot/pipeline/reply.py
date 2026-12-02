@@ -93,9 +93,9 @@ class Generator:
             async with self._sem:
                 got = await self._llm.complete(
                     messages, model_id=model_id,
-                    # 中文一字约 1.5~2 token，按字数留三倍余量；
-                    # 卡在字数上限会让模型话没说完就断
-                    max_tokens=max(style.max_reply_chars * 3, 96),
+                    # 中文一字约 1.5~2 token；换行分条最多三条，
+                    # 按单条字数的五倍留余量，卡上限会把话截半
+                    max_tokens=max(style.max_reply_chars * 5, 160),
                     temperature=0.9, no_think=True)
             return Draft(text=got.text, model_id=got.model_id,
                          cost=got.cost, finish_reason=got.finish_reason)
@@ -303,7 +303,9 @@ class ReplyOrchestrator:
             for t in _aggregate(recv) if t.text]
         for r in sent:
             segs = r.payload.get("segments") or []
-            text = "".join(str(s) for s in segs).strip()
+            # 多条消息按原样换行还原：模型看到自己过去就是一行一条，
+            # 才会延续这个格式（换行=分条，prompt 平台规则第 3 条）
+            text = "\n".join(str(s) for s in segs if str(s).strip()).strip()
             if text:
                 items.append((int(r.seq_aud), DialogueLine("你", text)))
         items.sort(key=lambda x: x[0])
