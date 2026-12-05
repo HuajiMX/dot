@@ -53,12 +53,13 @@ class AstrbotLlmPort:
     async def complete(self, messages: Sequence[ChatMsg], *, model_id: str,
                        max_tokens: int = DEFAULT_MAX_TOKENS,
                        temperature: float = DEFAULT_TEMPERATURE,
-                       no_think: bool = True) -> Completion:
+                       no_think: bool = True,
+                       image_urls: Sequence[str] = ()) -> Completion:
         prov = self.provider(model_id)
         system, history, prompt = _split_messages(messages, no_think)
         try:
             resp = await self._call(prov, prompt, history, system,
-                                   max_tokens, temperature)
+                                    max_tokens, temperature, image_urls)
         except ProviderMissing:
             raise
         except TimeoutError as exc:
@@ -77,20 +78,30 @@ class AstrbotLlmPort:
         )
 
     async def _call(self, prov, prompt: str, history: list[dict],
-                    system: str, max_tokens: int, temperature: float):  # type: ignore[no-untyped-def]
-        """按 AstrBot 各版本的签名逐个尝试。"""
-        attempts = (
-            dict(prompt=prompt, contexts=history, system_prompt=system,
-                 temperature=temperature),
-            dict(prompt=prompt, contexts=history, system_prompt=system),
-            dict(prompt=prompt, contexts=history),
-        )
+                    system: str, max_tokens: int, temperature: float,
+                    image_urls: Sequence[str] = ()):  # type: ignore[no-untyped-def]
+        """按 AstrBot 各版本的签名逐个尝试。
+
+        有图时第一个尝试带 ``image_urls``（AstrBot 4.29+ 原生支持：自动
+        转 data URL、拼进最后一条 user 消息，deepseek-flash 直接看图）；
+        老版本签名不认这个参数会 TypeError，落回纯文本并告警。
+        """
+        base = dict(prompt=prompt, contexts=history, system_prompt=system,
+                    temperature=temperature)
+        attempts: list[dict] = [base,
+                                dict(prompt=prompt, contexts=history,
+                                     system_prompt=system),
+                                dict(prompt=prompt, contexts=history)]
+        if image_urls:
+            attempts.insert(0, dict(base, image_urls=list(image_urls)))
         last: Exception | None = None
         for kwargs in attempts:
             try:
                 return await prov.text_chat(**kwargs)
             except TypeError as exc:
                 last = exc
+                if "image_urls" in kwargs:
+                    self.log.warning("provider 不支持 image_urls，图片降级为纯文本")
                 continue
         if last is not None:
             raise last

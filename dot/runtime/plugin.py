@@ -51,12 +51,48 @@ def to_inbound(event: AstrMessageEvent) -> InboundMsg:
     when = (datetime.fromtimestamp(float(ts), tz=timezone.utc)
             if ts else datetime.now(timezone.utc))
     text = str(getattr(event, "message_str", "") or "")
+    images, face_notes, has_mface = _media_of(getattr(msg_obj, "message", None))
+    if face_notes:
+        text = (text + "".join(face_notes)).strip()
+    if not text.strip() and images:
+        # 纯图消息给占位文本，否则门控按空消息静默，这轮凭空消失
+        text = "[表情包]" if has_mface else "[图片]"
     is_voice = _has_voice(getattr(msg_obj, "message", None))
     # 幂等键就是 message_id：缺失时必须造一个，否则所有消息共用一个空键，
     # 第二条起会被判成重复投递永久丢掉
     idem = mid or f"{aud_id}:{int(when.timestamp() * 1000)}"
     return InboundMsg(agent_id=agent_id, aud_id=aud_id, message_id=idem,
-                      sender_id=sender, ts=when, text=text, is_voice=is_voice)
+                      sender_id=sender, ts=when, text=text, is_voice=is_voice,
+                      images=tuple(images))
+
+
+def _media_of(chain: object) -> tuple[list[str], list[str], bool]:
+    """从消息链提取图片 URL 与内置表情占位。
+
+    图片/商城表情走 AstrBot provider 的原生 ``image_urls`` 通道（能看图）；
+    QQ 内置小表情没有可传的内容，退化为 ``[表情]`` 文本占位——至少让
+    话轮不丢、语气可判。组件字段用 getattr 兜，跨版本兼容。
+    """
+    items = getattr(chain, "chain", chain)
+    images: list[str] = []
+    notes: list[str] = []
+    has_mface = False
+    try:
+        for comp in (items or []):
+            t = type(comp).__name__
+            if t in ("Image", "Mface"):
+                if t == "Mface":
+                    has_mface = True
+                url = str(getattr(comp, "url", "") or getattr(comp, "file", "")
+                          or "").strip()
+                if url:
+                    images.append(url)
+            elif t == "Face":
+                name = str(getattr(comp, "name", "") or "").strip()
+                notes.append(f"[{name}]" if name else "[表情]")
+    except TypeError:  # 不可迭代就按「没有媒体」处理
+        return [], [], False
+    return images, notes, has_mface
 
 
 def _has_voice(chain: object) -> bool:

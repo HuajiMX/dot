@@ -91,6 +91,8 @@ class Ingest:
             is_voice=any(bool(r.payload.get("is_voice")) for r in live),
             seq_from=min(int(r.seq_aud) for r in live),
             seq_to=max(int(r.seq_aud) for r in live),
+            images=tuple(str(u) for r in live
+                         for u in (r.payload.get("images") or [])),
         )
 
     async def retract(self, agent_id: str, aud_id: str, msg_id: str) -> bool:

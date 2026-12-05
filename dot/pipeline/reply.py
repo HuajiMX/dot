@@ -70,12 +70,14 @@ class Generator:
         self._sem = asyncio.Semaphore(cfg.gen_concurrency)
         self.log = logger or logging.getLogger("dot")
 
-    async def produce(self, pack: PromptPack, kind: TurnKind, style) -> Draft:  # type: ignore[no-untyped-def]
+    async def produce(self, pack: PromptPack, kind: TurnKind, style,  # type: ignore[no-untyped-def]
+                      images: Sequence[str] = ()) -> Draft:
         model_id = _model_of(kind, self._cfg)
         messages = _to_messages(pack)
         candidates = EMOTIONAL_CANDIDATES if kind is TurnKind.EMOTIONAL else 1
         try:
-            drafts = await self._generate(messages, model_id, style, candidates)
+            drafts = await self._generate(messages, model_id, style, candidates,
+                                          images)
         except Alert:
             if kind is not TurnKind.EMOTIONAL:
                 raise
@@ -84,19 +86,25 @@ class Generator:
             if self._metrics is not None:
                 self._metrics.inc("gen_degraded")
             drafts = await self._generate(messages, self._cfg.provider_mid,
-                                          style, 1)
+                                          style, 1, images)
         return clean_domain.pick_best(drafts, style)
 
     async def _generate(self, messages: Sequence[ChatMsg], model_id: str,
-                        style, n: int) -> list[Draft]:  # type: ignore[no-untyped-def]
+                        style, n: int,  # type: ignore[no-untyped-def]
+                        images: Sequence[str] = ()) -> list[Draft]:
         async def one() -> Draft:
             async with self._sem:
+                kwargs: dict = {}
+                if images:
+                    # 只随本轮 user 消息传图（deepseek 要求图在 user 侧，
+                    # AstrBot text_chat 的 image_urls 会拼进 prompt 那条）
+                    kwargs["image_urls"] = list(images)
                 got = await self._llm.complete(
                     messages, model_id=model_id,
                     # 中文一字约 1.5~2 token；换行分条最多三条，
                     # 按单条字数的五倍留余量，卡上限会把话截半
                     max_tokens=max(style.max_reply_chars * 5, 160),
-                    temperature=0.9, no_think=True)
+                    temperature=0.9, no_think=True, **kwargs)
             return Draft(text=got.text, model_id=got.model_id,
                          cost=got.cost, finish_reason=got.finish_reason)
 
@@ -178,7 +186,8 @@ class ReplyOrchestrator:
                 return RoundResult("leaked", tr.id)
 
             try:
-                draft = await self.gen.produce(pack, plan.kind, profile.style)
+                draft = await self.gen.produce(pack, plan.kind, profile.style,
+                                               images=turn.images)
             except Alert as exc:
                 self.log.warning("生成失败 aud=%s：%s", plan.aud_id, exc)
                 await self._close(plan, PlanStatus.FAILED)
@@ -391,6 +400,8 @@ def _turn_of(rows: Sequence, anchor_msg_id: str | None = None) -> Turn:  # type:
         is_voice=any(bool(r.payload.get("is_voice")) for r in rows),
         seq_from=min(int(r.seq_aud) for r in rows),
         seq_to=max(int(r.seq_aud) for r in rows),
+        images=tuple(str(u) for r in rows
+                     for u in (r.payload.get("images") or [])),
     )
 
 

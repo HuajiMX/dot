@@ -38,6 +38,9 @@ class InboundMsg:
     ts: datetime       # 平台时间，UTC
     text: str
     is_voice: bool = False
+    # 消息里的图片（含表情包）URL，交给 provider 原生 image_urls 通道，
+    # deepseek-flash 直接看图；历史轮只留占位文本，图不进历史
+    images: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,6 +61,8 @@ class Turn:
     is_voice: bool
     seq_from: int
     seq_to: int
+    # 本话轮消息携带的图片 URL（连发聚合），只随本轮 user 消息发给模型
+    images: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,6 +106,7 @@ class NewEvent:
                 "is_voice": m.is_voice,
                 "sender_id": m.sender_id,
                 "msg_ids": [m.message_id],
+                "images": list(m.images),
             },
             idem_key=m.message_id,
         )

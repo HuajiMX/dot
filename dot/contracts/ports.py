@@ -112,7 +112,8 @@ class CommitmentRepo(Protocol):
 class LlmPort(Protocol):
     async def complete(self, messages: Sequence[ChatMsg], *, model_id: str,
                        max_tokens: int, temperature: float,
-                       no_think: bool = True) -> Completion: ...
+                       no_think: bool = True,
+                       image_urls: Sequence[str] = ()) -> Completion: ...
 
     async def embed(self, texts: Sequence[str]) -> list[list[float]]: ...
 

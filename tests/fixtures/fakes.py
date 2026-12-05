@@ -312,15 +312,18 @@ class FakeLlm:
         self.reply = reply
         self.calls: list[list[ChatMsg]] = []
         self.models: list[str] = []
+        self.image_urls: list[list[str]] = []
         self.timeout_models: set[str] = set()
         self.extract_lines: list[str] = []
         self._seq = 0
 
     async def complete(self, messages: Sequence[ChatMsg], *, model_id: str,
                        max_tokens: int = 512, temperature: float = 0.8,
-                       no_think: bool = True) -> Completion:
+                       no_think: bool = True,
+                       image_urls: Sequence[str] = ()) -> Completion:
         self.calls.append(list(messages))
         self.models.append(model_id)
+        self.image_urls.append(list(image_urls))
         if model_id in self.timeout_models:
             raise ProviderTimeout(f"{model_id} 超时（注入）")
         self._seq += 1
@@ -603,9 +606,11 @@ def _with_status(p: StoredPlan, st: PlanStatus) -> StoredPlan:
 
 
 def inbound(text: str = "在干嘛呢", mid: str = "m1",
-            ts: datetime | None = None, aud: str = "wx:u1") -> InboundMsg:
+            ts: datetime | None = None, aud: str = "wx:u1",
+            images: tuple[str, ...] | list[str] = ()) -> InboundMsg:
     return InboundMsg(agent_id="wx:me", aud_id=aud, message_id=mid,
-                      sender_id="u1", ts=ts or T0, text=text)
+                      sender_id="u1", ts=ts or T0, text=text,
+                      images=tuple(images))
 
 
 __all__ = [
