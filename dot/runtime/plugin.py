@@ -88,7 +88,11 @@ def _media_of(chain: object) -> tuple[list[str], list[str], bool]:
                 if url:
                     images.append(url)
             elif t == "Face":
-                name = str(getattr(comp, "name", "") or "").strip()
+                # Face 组件只有数字 id；先查表还原名字，查不到再兜底
+                from dot.infra.qq_faces import FACE_NAMES
+                fid = getattr(comp, "id", None)
+                name = (FACE_NAMES.get(fid)
+                        or str(getattr(comp, "name", "") or "").strip())
                 notes.append(f"[{name}]" if name else "[表情]")
     except TypeError:  # 不可迭代就按「没有媒体」处理
         return [], [], False

@@ -31,6 +31,7 @@ class Mface:
 
 @dataclass
 class Face:
+    id: int = 0
     name: str = ""
 
 
@@ -77,13 +78,17 @@ class TestMediaExtraction:
         assert imgs and mface is True
 
     def test_qq_face_becomes_text_placeholder(self):
-        comps = [Face(name="笑哭")]
+        comps = [Face(id=182)]  # 182 = 笑哭，经 FACE_NAMES 反查还原名字
         imgs, notes, mface = _media_of(_Chain(comps))
         assert imgs == [] and notes == ["[笑哭]"]
 
-    def test_unnamed_face_gets_generic_placeholder(self):
-        _, notes, _ = _media_of(_Chain([Face()]))
+    def test_unknown_face_id_gets_generic_placeholder(self):
+        _, notes, _ = _media_of(_Chain([Face(id=999)]))
         assert notes == ["[表情]"]
+
+    def test_named_face_still_works(self):
+        _, notes, _ = _media_of(_Chain([Face(id=0, name="惊讶")]))
+        assert notes == ["[惊讶]"]
 
     def test_non_iterable_chain_is_safe(self):
         assert _media_of(None) == ([], [], False)
@@ -108,7 +113,7 @@ class TestToInbound:
         assert msg.images == ("u1",)
 
     def test_face_appended_to_text(self):
-        ev = _event("哈哈哈", [Face(name="笑哭")])
+        ev = _event("哈哈哈", [Face(id=182)])
         msg = to_inbound(ev)
         assert msg.text == "哈哈哈[笑哭]"
         assert msg.images == ()

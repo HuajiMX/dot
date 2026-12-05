@@ -47,7 +47,13 @@ class AstrbotChannel:
 
 
 def _build_chain(text: str):  # type: ignore[no-untyped-def]
-    """构造只含纯文本的 MessageChain。AstrBot 各版本的路径都试一遍。"""
+    """构造 MessageChain：含小表情占位时拼 Face 组件，否则纯文本。
+
+    AstrBot 各版本的导入路径都试一遍；组件构造失败一律退回纯文本
+    （表情是锦上添花，不能让它挡住消息本身）。
+    """
+    from dot.infra.qq_faces import FACE_IDS, split_faces
+
     import_errors = []
     for mod, attr in (
         ("astrbot.api.message_components", "MessageChain"),
@@ -57,7 +63,24 @@ def _build_chain(text: str):  # type: ignore[no-untyped-def]
         try:
             module = __import__(mod, fromlist=[attr])
             cls = getattr(module, attr)
-            return cls().message(text)
+            segs = split_faces(text)
+            if not any(k == "f" for k, _ in segs):
+                return cls().message(text)
+            # Plain/Face 优先取提供 MessageChain 的同一模块
+            # （astrbot.api.message_components 会 re-export 全部组件），
+            # 取不到再从组件源模块导入
+            plain = getattr(module, "Plain", None)
+            face = getattr(module, "Face", None)
+            if plain is None or face is None:
+                comps_mod = __import__("astrbot.core.message.components",
+                                       fromlist=["Plain", "Face"])
+                plain, face = comps_mod.Plain, comps_mod.Face
+            comps = [face(id=FACE_IDS[v]) if k == "f" else plain(text=v)
+                     for k, v in segs]
+            try:
+                return cls(chain=comps)
+            except TypeError:
+                return cls().message(text)  # 老版本不认 chain 参数，退纯文本
         except Exception as exc:  # noqa: BLE001
             import_errors.append(f"{mod}.{attr}: {exc}")
     raise ImportError("MessageChain 不可用：" + "; ".join(import_errors))

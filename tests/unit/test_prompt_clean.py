@@ -60,7 +60,9 @@ class TestPromptTrim:
     HITS = tuple(hit(i, f"记忆{i}" * 4, score=1 - i * 0.01) for i in range(30))
     RECENT = tuple(DialogueLine("对方", f"第{i}条很长的消息内容占位" * 2)
                    for i in range(10))
-    TIGHT = 500
+    # TIGHT 必须大于「身份核+平台规则」的固定成本（607，含小表情清单），
+    # 否则触发预算不足报错而不是按序裁剪
+    TIGHT = 800
 
     def _inp(self):
         return prompt_input(hits=self.HITS, recent=self.RECENT)
