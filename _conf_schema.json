@@ -146,6 +146,21 @@
         "type": "int",
         "description": "判定变淡所需的连续短回复轮数",
         "default": 2
+      },
+      "group_interject_rate": {
+        "type": "float",
+        "description": "群聊插嘴概率：没人@也没人接她话时，群里冒泡的概率（0~1）",
+        "default": 0.06
+      },
+      "group_followup_rate": {
+        "type": "float",
+        "description": "群聊接话概率：她刚发过言的窗口内，继续参与的概率（0~1）",
+        "default": 0.45
+      },
+      "group_followup_window_s": {
+        "type": "int",
+        "description": "「刚发过言」的判定窗口（秒）",
+        "default": 300
       }
     }
   },

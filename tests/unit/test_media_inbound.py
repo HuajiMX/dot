@@ -134,6 +134,99 @@ class TestTurnAggregation:
         assert turn.images == ("u1", "u2", "u3")
 
 
+class TestGroupInbound:
+    """群聊：入站识别（群/@/昵称）与话轮聚合。"""
+
+    def test_private_stays_non_group(self):
+        msg = to_inbound(_event("在吗", []))
+        assert msg.is_group is False and msg.is_at is False
+
+    def test_group_fields_extracted(self):
+        ev = _event("今天食堂好难吃", [])
+        ev.unified_msg_origin = "default:GroupMessage:123456"
+        ev.get_group_id = lambda: "123456"  # type: ignore[method-assign]
+        ev.get_sender_name = lambda: "小轩轩"  # type: ignore[method-assign]
+        msg = to_inbound(ev)
+        assert msg.is_group is True and msg.is_at is False
+        assert msg.sender_name == "小轩轩"
+
+    def test_at_component_targets_self(self):
+        @dataclass
+        class At:
+            qq: str = ""
+
+        ev = _event("@柠筱 今天吃什么", [At(qq="default")])
+        ev.unified_msg_origin = "default:GroupMessage:123456"
+        ev.get_group_id = lambda: "123456"  # type: ignore[method-assign]
+        msg = to_inbound(ev)
+        assert msg.is_at is True
+
+    def test_at_fallback_by_text_prefix(self):
+        ev = _event("@柠筱 在吗", [])
+        ev.unified_msg_origin = "default:GroupMessage:123456"
+        ev.get_group_id = lambda: "123456"  # type: ignore[method-assign]
+        assert to_inbound(ev).is_at is True
+
+    def test_at_other_member_is_not_at(self):
+        @dataclass
+        class At:
+            qq: str = ""
+
+        ev = _event("@别人 试试", [At(qq="999")])
+        ev.unified_msg_origin = "default:GroupMessage:123456"
+        ev.get_group_id = lambda: "123456"  # type: ignore[method-assign]
+        assert to_inbound(ev).is_at is False
+
+    async def test_group_burst_keeps_speakers_and_flags(self):
+        deps, _ = fakes.build_fake_deps()
+        ingest = Ingest(deps.evt, deps.cfg, deps.clock)
+        aud = "wx:g1"
+        await ingest.accept(fakes.inbound("今晚吃啥", "g1", aud=aud,
+                                          is_group=True,
+                                          sender_name="小轩轩"))
+        deps.clock.advance(seconds=1)
+        await ingest.accept(fakes.inbound("食堂？", "g2", ts=deps.clock.now(),
+                                          aud=aud, is_group=True,
+                                          sender_name="学弟"))
+        t = await ingest.load_turn("wx:me", aud, "g1")
+        assert t is not None
+        assert t.is_group is True and t.is_at is False
+        assert t.speakers == ("小轩轩", "学弟")
+        assert t.text == "今晚吃啥食堂？"
+
+    async def test_at_burst_flagged(self):
+        deps, _ = fakes.build_fake_deps()
+        ingest = Ingest(deps.evt, deps.cfg, deps.clock)
+        await ingest.accept(fakes.inbound("@我 看看", "g1",
+                                          is_group=True, is_at=True,
+                                          sender_name="阳哥"))
+        t = await ingest.load_turn("wx:me", "wx:u1", "g1")
+        assert t is not None and t.is_at is True
+
+
+class TestGroupDialogueLines:
+    async def test_group_history_carries_names(self):
+        deps, _ = fakes.build_fake_deps()
+        c = fakes_assemble(deps)
+        await c.ingest.accept(fakes.inbound("今晚吃啥", "g1", aud="wx:g1",
+                                            is_group=True,
+                                            sender_name="小轩轩"))
+        deps.clock.advance(seconds=6)
+        await c.ingest.accept(fakes.inbound("点外卖吧", "g2", aud="wx:g1",
+                                            ts=deps.clock.now(),
+                                            is_group=True,
+                                            sender_name="学弟"))
+        lines = await c.orchestrator.dialogue_lines("wx:me", "wx:g1")
+        assert [ln.role for ln in lines] == ["对方·小轩轩", "对方·学弟"]
+
+    async def test_private_history_keeps_anonymous_role(self):
+        deps, _ = fakes.build_fake_deps()
+        c = fakes_assemble(deps)
+        await c.ingest.accept(fakes.inbound("在吗", "p1"))
+        lines = await c.orchestrator.dialogue_lines("wx:me", "wx:u1")
+        assert lines and lines[0].role == "对方"
+
+
 class TestImagesReachProvider:
     async def test_llm_receives_image_urls_of_current_turn(self):
         deps, b = fakes.build_fake_deps(reply="哈哈哈哈笑死")

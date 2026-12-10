@@ -9,7 +9,8 @@
 """
 from __future__ import annotations
 
-from datetime import datetime
+import random
+from datetime import datetime, timedelta
 
 from dot.contracts.enums import Action, SessionStage, TurnKind
 from dot.contracts.types import Decision, GateConfig, PersonaProfile, StateView, Turn
@@ -49,10 +50,20 @@ def _has_question(text: str) -> bool:
 
 
 def decide(turn: Turn, state: StateView, profile: PersonaProfile,
-           cfg: GateConfig, now: datetime) -> Decision:
-    """返回 REPLY / SILENT / DEFER 与理由。now 用于将来按作息门控，当前不读。"""
-    _ = (profile, now)  # 签名占位：群聊阶段按人设与作息改判，当前不需要
+           cfg: GateConfig, now: datetime,
+           rng: random.Random | None = None) -> Decision:
+    """返回 REPLY / SILENT / DEFER 与理由。
+
+    群聊判定（v1，见 GateConfig 注释）：@ 必回；其余按概率插嘴——
+    自己刚发言过（``last_bot_sent_at`` 在窗口内）用高概率，否则低概率。
+    ``rng`` 由调用方注入（装配层的确定性随机源），测试传可控值。
+    """
     kind = classify(turn, cfg)
+
+    if turn.is_group:
+        return _decide_group(turn, state, kind, cfg, now, rng)
+
+    _ = (profile, now)  # 签名占位：群聊阶段按人设与作息改判，当前不需要
 
     # 潜水静默：仅群聊阶段会打开，私聊配置恒 False（架构 14.1）
     if cfg.dive_silent and state.peer_msg_count < cfg.dive_observe_msgs:
@@ -63,6 +74,27 @@ def decide(turn: Turn, state: StateView, profile: PersonaProfile,
         return Decision(Action.DEFER, kind, "ended_no_new_topic")
 
     return Decision(Action.REPLY, kind, _reason_of(kind))
+
+
+def _decide_group(turn: Turn, state: StateView, kind: TurnKind,
+                  cfg: GateConfig, now: datetime,
+                  rng: random.Random | None) -> Decision:
+    """群聊三分支：@ 必回 → 刚发言过高概率 → 平时低概率。"""
+    if turn.is_at:
+        return Decision(Action.REPLY, kind, "group_at")
+
+    # D2：随机源必须由调用方注入；缺失时按「永不插嘴」处理（fail-safe 静默）
+    roll = rng.random() if rng is not None else 1.0
+
+    followup = (state.last_bot_sent_at is not None
+                and now - state.last_bot_sent_at
+                <= timedelta(seconds=cfg.group_followup_window_s))
+    if followup and roll < cfg.group_followup_rate:
+        return Decision(Action.REPLY, kind, "group_followup")
+    if not followup and roll < cfg.group_interject_rate:
+        return Decision(Action.REPLY, kind, "group_interject")
+    return Decision(Action.SILENT, kind,
+                    "group_followup_roll" if followup else "group_idle_roll")
 
 
 def _reason_of(kind: TurnKind) -> str:

@@ -93,7 +93,11 @@ class Ingest:
             seq_to=max(int(r.seq_aud) for r in live),
             images=tuple(str(u) for r in live
                          for u in (r.payload.get("images") or [])),
+            is_group=any(bool(r.payload.get("is_group")) for r in live),
+            is_at=any(bool(r.payload.get("is_at")) for r in live),
+            speakers=_speakers_of(live),
         )
+
 
     async def retract(self, agent_id: str, aud_id: str, msg_id: str) -> bool:
         """撤回：标记 retracted，同时把该消息移出记忆（设计 4.4）。"""
@@ -101,3 +105,13 @@ class Ingest:
         if not ok:
             self.log.debug("撤回未命中 aud=%s msg=%s", aud_id, msg_id)
         return ok
+
+
+def _speakers_of(rows: Sequence[EvtRow]) -> tuple[str, ...]:
+    """话轮内说话人昵称（去重保序）；全部匿名为空。"""
+    seen: list[str] = []
+    for r in rows:
+        name = str(r.payload.get("sender_name", "") or "").strip()
+        if name and name not in seen:
+            seen.append(name)
+    return tuple(seen)

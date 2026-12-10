@@ -55,6 +55,53 @@ class TestGateDecide:
         assert d.action is Action.REPLY
 
 
+class TestGateGroup:
+    """群聊三分支（v1）：@ 必回 → 刚发言过高概率 → 平时低概率。"""
+
+    def _decide(self, *, is_at: bool = False, last_sent: object = None,
+                roll: float = 0.5, cfg: GateConfig = CFG):
+        class _Rng:
+            def __init__(self, v: float) -> None:
+                self.v = v
+
+            def random(self) -> float:
+                return self.v
+
+        st = state(last_bot_sent_at=last_sent)  # type: ignore[arg-type]
+        t = turn("今天食堂好难吃", is_group=True, is_at=is_at)
+        return gate.decide(t, st, persona(), cfg, T0, rng=_Rng(roll))  # type: ignore[arg-type]
+
+    def test_at_always_replies(self):
+        d = self._decide(is_at=True, roll=0.99)
+        assert d.action is Action.REPLY
+        assert d.reason == "group_at"
+
+    def test_followup_window_uses_high_rate(self):
+        from datetime import timedelta
+        recent = T0 - timedelta(seconds=60)  # 窗口 300s 内
+        assert self._decide(last_sent=recent, roll=0.40).action is Action.REPLY
+        assert self._decide(last_sent=recent, roll=0.60).action is Action.SILENT
+
+    def test_idle_uses_low_rate(self):
+        # 未发言过：0.06 概率，0.5 的骰子不中
+        assert self._decide(roll=0.5).action is Action.SILENT
+        assert self._decide(roll=0.01).action is Action.REPLY
+        assert self._decide(roll=0.01).reason == "group_interject"
+
+    def test_followup_expired_back_to_low_rate(self):
+        from datetime import timedelta
+        stale = T0 - timedelta(seconds=600)  # 超出窗口
+        assert self._decide(last_sent=stale, roll=0.4).action is Action.SILENT
+
+    def test_custom_rates_respected(self):
+        from datetime import timedelta
+        cfg = GateConfig(group_interject_rate=0.8, group_followup_rate=0.1)
+        recent = T0 - timedelta(seconds=10)
+        assert self._decide(roll=0.7, cfg=cfg).action is Action.REPLY
+        assert self._decide(last_sent=recent, roll=0.2,
+                            cfg=cfg).action is Action.SILENT
+
+
 class TestAffect:
     def test_bored_on_brush_off_after_long_turn(self):
         a = affect_mod.read(turn("嗯"), [turn("我今天跟你说个事，特别长的一段话")], T0)

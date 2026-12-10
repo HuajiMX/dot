@@ -320,6 +320,10 @@ def instruction_from(emp: Empathy, affect: UserAffect, turn: Turn,
                      expr: Expression) -> Instruction:
     """第 7 段：目标、禁则、表达滤镜。"""
     goal = EMPATHY_GOAL.get(emp.mode, "自然接话")
+    if turn.is_group:
+        goal += "。这是群聊：像在群里接话，一句话就够；" + (
+            "有人@了你，直接回他" if turn.is_at
+            else "没人@你，插话要轻、别抢话")
     must_include: list[str] = []
     if affect.label.value == "asking" and emp.mode is EmpathyMode.ANSWER:
         must_include.append("一条具体的建议，别罗列")

@@ -58,12 +58,36 @@ def to_inbound(event: AstrMessageEvent) -> InboundMsg:
         # 纯图消息给占位文本，否则门控按空消息静默，这轮凭空消失
         text = "[表情包]" if has_mface else "[图片]"
     is_voice = _has_voice(getattr(msg_obj, "message", None))
+    # 群聊识别：get_group_id 非空即群消息（私聊各版本返回空串/None）
+    gid = getattr(event, "get_group_id", lambda: "")()
+    is_group = bool(str(gid or "").strip())
+    is_at = is_group and _is_at(getattr(msg_obj, "message", None), agent_id,
+                                text)
+    name = str(getattr(event, "get_sender_name", lambda: "")() or "")
     # 幂等键就是 message_id：缺失时必须造一个，否则所有消息共用一个空键，
     # 第二条起会被判成重复投递永久丢掉
     idem = mid or f"{aud_id}:{int(when.timestamp() * 1000)}"
     return InboundMsg(agent_id=agent_id, aud_id=aud_id, message_id=idem,
                       sender_id=sender, ts=when, text=text, is_voice=is_voice,
-                      images=tuple(images))
+                      images=tuple(images), is_group=is_group, is_at=is_at,
+                      sender_name=name)
+
+
+def _is_at(chain: object, self_id: str, text: str) -> bool:
+    """@机器人判定：链里有 At 组件时以组件为准（指向自己才算）；
+    没有组件信息才退回文本前缀猜测（部分适配器不拆 At 组件）。"""
+    items = getattr(chain, "chain", chain)
+    saw_at = False
+    try:
+        for comp in (items or []):
+            if type(comp).__name__ == "At":
+                saw_at = True
+                target = str(getattr(comp, "qq", "") or "")
+                if not self_id or target == str(self_id):
+                    return True
+    except TypeError:
+        pass
+    return not saw_at and text.lstrip().startswith("@")
 
 
 def _media_of(chain: object) -> tuple[list[str], list[str], bool]:
@@ -177,6 +201,10 @@ class DotLogic:
         assert self.c is not None
         c = self.c
         msg = to_inbound(event)
+        # 自消息回环防护（群聊必现）：自己发的消息已经以 SENT 落库，
+        # 再当 RECV 处理就是自言自语循环
+        if msg.sender_id and msg.sender_id == msg.agent_id:
+            return
         if not msg.text and not msg.is_voice:
             return
         c.adopt_agent_id(msg.agent_id)
@@ -215,7 +243,8 @@ class DotLogic:
         self.c.last_affect_confidence = affect.confidence
         profile = await d.persona.load(turn.agent_id)
 
-        decision = gate.decide(turn, state, profile, d.cfg.gate, now)
+        decision = gate.decide(turn, state, profile, d.cfg.gate, now,
+                               rng=d.rng)
         if decision.action is Action.REPLY:
             decision = delay_domain.attach(decision, turn, profile.style,
                                            d.cfg.delay, d.rng, now)

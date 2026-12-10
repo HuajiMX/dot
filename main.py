@@ -47,6 +47,11 @@ class DotPlugin(DotLogic, Star):
     async def on_private(self, event: AstrMessageEvent) -> None:
         await self.handle_event(event)
 
+    # ---- 群聊总入口（@ 必回 + 低频插嘴，门控在 dot.domain.gate） ----
+    @filter.event_message_type(filter.EventMessageType.GROUP_MESSAGE)
+    async def on_group(self, event: AstrMessageEvent) -> None:
+        await self.handle_event(event)
+
     @filter.after_message_sent()
     async def after_sent(self, *args: object, **kwargs: object) -> None:
         """仅观测用（规格 6.1）：不依赖它做送达确认。

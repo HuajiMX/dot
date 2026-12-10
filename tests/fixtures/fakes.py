@@ -607,10 +607,13 @@ def _with_status(p: StoredPlan, st: PlanStatus) -> StoredPlan:
 
 def inbound(text: str = "在干嘛呢", mid: str = "m1",
             ts: datetime | None = None, aud: str = "wx:u1",
-            images: tuple[str, ...] | list[str] = ()) -> InboundMsg:
+            images: tuple[str, ...] | list[str] = (),
+            is_group: bool = False, is_at: bool = False,
+            sender_name: str = "") -> InboundMsg:
     return InboundMsg(agent_id="wx:me", aud_id=aud, message_id=mid,
                       sender_id="u1", ts=ts or T0, text=text,
-                      images=tuple(images))
+                      images=tuple(images), is_group=is_group, is_at=is_at,
+                      sender_name=sender_name)
 
 
 __all__ = [

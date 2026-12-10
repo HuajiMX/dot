@@ -307,9 +307,20 @@ class ReplyOrchestrator:
         recv = [r for r in rows if r.kind is EvtKind.RECV and not r.retracted]
         sent = [r for r in rows if r.kind is EvtKind.SENT and not r.retracted]
 
-        items: list[tuple[int, DialogueLine]] = [
-            (int(t.seq_to), DialogueLine("对方", t.text))
-            for t in _aggregate(recv) if t.text]
+        items: list[tuple[int, DialogueLine]] = []
+        if recv and any(bool(r.payload.get("is_group")) for r in recv):
+            # 群聊逐行带昵称：一次连发可能混着多个人，按话轮合会张冠李戴
+            for r in recv:
+                text = str(r.payload.get("text", "")).strip()
+                if not text:
+                    continue
+                name = str(r.payload.get("sender_name", "") or "").strip()
+                role = f"对方·{name}" if name else "对方"
+                items.append((int(r.seq_aud), DialogueLine(role, text)))
+        else:
+            items.extend(
+                (int(t.seq_to), DialogueLine("对方", t.text))
+                for t in _aggregate(recv) if t.text)
         for r in sent:
             segs = r.payload.get("segments") or []
             # 多条消息按原样换行还原：模型看到自己过去就是一行一条，
@@ -390,6 +401,11 @@ def _aggregate(rows: Sequence) -> list[Turn]:  # type: ignore[type-arg]
 
 def _turn_of(rows: Sequence, anchor_msg_id: str | None = None) -> Turn:  # type: ignore[type-arg]
     first = rows[0]
+    speakers: list[str] = []
+    for r in rows:
+        name = str(r.payload.get("sender_name", "") or "").strip()
+        if name and name not in speakers:
+            speakers.append(name)
     return Turn(
         agent_id=first.agent_id, aud_id=first.aud_id,
         anchor_msg_id=anchor_msg_id or first.idem_key,
@@ -402,6 +418,9 @@ def _turn_of(rows: Sequence, anchor_msg_id: str | None = None) -> Turn:  # type:
         seq_to=max(int(r.seq_aud) for r in rows),
         images=tuple(str(u) for r in rows
                      for u in (r.payload.get("images") or [])),
+        is_group=any(bool(r.payload.get("is_group")) for r in rows),
+        is_at=any(bool(r.payload.get("is_at")) for r in rows),
+        speakers=tuple(speakers),
     )
 
 
@@ -410,6 +429,10 @@ def prompt_input(profile, expr, state: StateView, emp, hits: Sequence[MemoryHit]
                  turn: Turn):  # type: ignore[no-untyped-def]
     """组装 PromptInput。放在这里而不是 domain，是因为它要把多个领域输出拼一起。"""
     from dot.contracts.types import PromptInput
+    # 群聊：本轮原话带上说话人昵称，模型才知道这条是谁发的
+    current = turn.text
+    if turn.is_group and turn.speakers:
+        current = f"{turn.speakers[-1]}：{turn.text}"
     return PromptInput(
         profile=profile, expression=expr,
         relationship=state.relationship,
@@ -418,7 +441,7 @@ def prompt_input(profile, expr, state: StateView, emp, hits: Sequence[MemoryHit]
         hits=tuple(hits), recent=tuple(recent),
         instruction=prompt_domain.instruction_from(emp, affect, turn, expr),
         packed_profile=profile.packed,
-        current=turn.text,
+        current=current,
     )
 
 

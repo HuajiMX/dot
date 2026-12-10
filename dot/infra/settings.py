@@ -173,7 +173,20 @@ def _gate(raw: Any) -> GateConfig:
         dive_silent=_bool(m.get("dive_silent"), False),
         short_reply_len=_int(m.get("short_reply_len"), 8, minimum=1),
         cooling_after_rounds=_int(m.get("cooling_after_rounds"), 2, minimum=1),
+        group_interject_rate=_rate(m.get("group_interject_rate"), 0.06),
+        group_followup_rate=_rate(m.get("group_followup_rate"), 0.45),
+        group_followup_window_s=_int(m.get("group_followup_window_s"), 300,
+                                     minimum=10),
     )
+
+
+def _rate(v: Any, default: float) -> float:
+    """0~1 的概率值，出界取默认（配错宁可回到保守值）。"""
+    try:
+        got = float(v)
+    except (TypeError, ValueError):
+        return default
+    return got if 0.0 <= got <= 1.0 else default
 
 
 def _delay(raw: Any) -> DelayConfig:

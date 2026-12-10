@@ -41,6 +41,11 @@ class InboundMsg:
     # 消息里的图片（含表情包）URL，交给 provider 原生 image_urls 通道，
     # deepseek-flash 直接看图；历史轮只留占位文本，图不进历史
     images: tuple[str, ...] = ()
+    # 群聊标记与触发：群消息 aud_id 是群会话；@机器人时 is_at=True
+    is_group: bool = False
+    is_at: bool = False
+    # 发送者昵称（群聊用于区分谁在说话；私聊可空）
+    sender_name: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,6 +68,10 @@ class Turn:
     seq_to: int
     # 本话轮消息携带的图片 URL（连发聚合），只随本轮 user 消息发给模型
     images: tuple[str, ...] = ()
+    # 群聊标记：任一条消息命中即为真；speakers 是话轮内说话人昵称（去重保序）
+    is_group: bool = False
+    is_at: bool = False
+    speakers: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,6 +116,9 @@ class NewEvent:
                 "sender_id": m.sender_id,
                 "msg_ids": [m.message_id],
                 "images": list(m.images),
+                "is_group": m.is_group,
+                "is_at": m.is_at,
+                "sender_name": m.sender_name,
             },
             idem_key=m.message_id,
         )
@@ -485,6 +497,10 @@ class GateConfig:
     dive_silent: bool = False  # 私聊恒为 False，见架构 14.1
     short_reply_len: int = 8
     cooling_after_rounds: int = 2
+    # 群聊门控（v1：@ 必回 + 低频插嘴 + 自己刚发言过则频率升高）
+    group_interject_rate: float = 0.06    # 无人触发时的插嘴概率
+    group_followup_rate: float = 0.45     # 刚发言后窗口内的接话概率
+    group_followup_window_s: int = 300    # 「刚发言」的判定窗口
 
 
 @dataclass(frozen=True, slots=True)

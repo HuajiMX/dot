@@ -29,11 +29,14 @@ T0 = datetime(2026, 11, 11, 20, 0, tzinfo=UTC)
 def turn(text: str = "在干嘛呢", *, ts: datetime | None = None,
          aud: str = "wx:u1", agent: str = "wx:me",
          anchor: str = "m1", msg_ids: tuple[str, ...] | None = None,
-         is_voice: bool = False) -> Turn:
+         is_voice: bool = False, is_group: bool = False,
+         is_at: bool = False,
+         speakers: tuple[str, ...] = ()) -> Turn:
     t = ts or T0
     return Turn(agent_id=agent, aud_id=aud, anchor_msg_id=anchor,
                 msg_ids=msg_ids or (anchor,), ts=t, text=text,
-                is_voice=is_voice, seq_from=1, seq_to=1)
+                is_voice=is_voice, seq_from=1, seq_to=1,
+                is_group=is_group, is_at=is_at, speakers=speakers)
 
 
 def style(**kw: object) -> StyleProfile:
