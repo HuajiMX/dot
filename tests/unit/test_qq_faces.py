@@ -27,6 +27,15 @@ class TestMapping:
         for fid in FACE_IDS.values():
             assert fid in FACE_NAMES
 
+    def test_full_map_scale_and_spots(self):
+        """收信侧全量表：QQ 客户端 2026-11 资源 0~387 号段。"""
+        from dot.infra.qq_faces import FULL_FACE_NAMES
+        assert len(FULL_FACE_NAMES) >= 240
+        assert FULL_FACE_NAMES[271] == "吃瓜"
+        assert FULL_FACE_NAMES[357] == "裂开"
+        assert FULL_FACE_NAMES[350] == "贴贴"
+        assert FULL_FACE_NAMES[182] == "笑哭"
+
     def test_ids_in_plausible_range(self):
         assert all(isinstance(v, int) and 0 <= v < 300
                    for v in FACE_IDS.values())
