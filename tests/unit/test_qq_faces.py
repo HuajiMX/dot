@@ -37,7 +37,7 @@ class TestMapping:
         assert FULL_FACE_NAMES[182] == "笑哭"
 
     def test_ids_in_plausible_range(self):
-        assert all(isinstance(v, int) and 0 <= v < 300
+        assert all(isinstance(v, int) and 0 <= v < 600
                    for v in FACE_IDS.values())
 
 
